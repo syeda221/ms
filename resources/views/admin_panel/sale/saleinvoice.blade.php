@@ -1364,6 +1364,12 @@
                         @php
                             $finalPayable = $netBill - $exchangeReturnedAmount;
                             $paidAmt = (float)($sale->paid_amount ?? 0);
+                            $changeAmt = max(0, (float)($sale->change ?? 0));
+                            // Actual cash/card received from customer
+                            $receivedAmt = (float)($sale->cash ?? 0) + (float)($sale->card ?? 0);
+                            if ($receivedAmt <= 0) {
+                                $receivedAmt = $paidAmt + $changeAmt;
+                            }
                             $dueAmt = (float)($sale->due_amount ?? max(0, $finalPayable - $paidAmt));
                             $prevBal = (float)($previousBalance ?? 0);
                             $closingBalance = $prevBal + $finalPayable - $paidAmt;
@@ -1394,9 +1400,20 @@
                                 Paid
                             </td>
                             <td class="text-end font-monospace" style="font-size: 13px; color: #475569; padding: 3px 0;">
-                                {{ number_format($paidAmt, 2) }}
+                                {{ number_format($receivedAmt, 2) }}
                             </td>
                         </tr>
+
+                        @if($changeAmt > 0)
+                        <tr>
+                            <td style="font-size: 13px; color: #475569; padding: 3px 0;">
+                                Change
+                            </td>
+                            <td class="text-end font-monospace" style="font-size: 13px; color: #dc2626; padding: 3px 0;">
+                                -{{ number_format($changeAmt, 2) }}
+                            </td>
+                        </tr>
+                        @endif
 
                         @if(abs($prevBal) > 0)
                         <tr style="border-top: 1px solid #cbd5e1;">
