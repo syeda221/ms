@@ -378,7 +378,13 @@
                             $boxes = floor($totalPieces / $piecesPerBox);
                             $loose = $totalPieces % $piecesPerBox;
 
-                            $cLabel = !empty($item['unit']) ? $item['unit'] : (!empty($item['variant_unit']) && !in_array(strtolower($item['variant_unit']), ['pcs','piece','pieces']) ? $item['variant_unit'] : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
+                            $variantUnitRaw = trim((string)($item['variant_unit'] ?? ''));
+                            $productUnitRaw = trim((string)($item['unit'] ?? ''));
+                            $cLabel = ($variantUnitRaw !== '' && !in_array(strtolower($variantUnitRaw), ['pcs','piece','pieces']))
+                                ? $variantUnitRaw
+                                : ($productUnitRaw !== '' && !in_array(strtolower($productUnitRaw), ['pcs','piece','pieces'])
+                                    ? $productUnitRaw
+                                    : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
                             if ($boxes > 0 && $loose > 0) {
                                 $qtyDisplay = "{$boxes} {$cLabel} + {$loose} Pcs";
                             } elseif ($boxes > 0) {

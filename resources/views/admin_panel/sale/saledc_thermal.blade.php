@@ -273,8 +273,15 @@
                         $loosePieces = $totalPieces % $piecesPerBox;
 
                         $qtyStr = "";
-                        $cStr = !empty($item['unit']) ? $item['unit'] : (!empty($item['variant_unit']) && !in_array(strtolower($item['variant_unit']), ['pcs','piece','pieces']) ? $item['variant_unit'] : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
-                        if ($sizeMode == 'by_pieces') {
+                        $variantUnitRaw = trim((string)($item['variant_unit'] ?? ''));
+                        $isPieceVariant = in_array(strtolower($variantUnitRaw), ['pcs', 'piece', 'pieces']);
+                        $productUnitRaw = trim((string)($item['unit'] ?? ''));
+                        $cStr = ($variantUnitRaw !== '' && !$isPieceVariant)
+                            ? $variantUnitRaw
+                            : ($productUnitRaw !== '' && !in_array(strtolower($productUnitRaw), ['pcs', 'piece', 'pieces'])
+                                ? $productUnitRaw
+                                : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
+                        if ($sizeMode == 'by_pieces' || $isPieceVariant) {
                             $qtyStr = "{$totalPieces} Pcs";
                         } elseif (\App\Models\Product::isCartonMode($sizeMode) || $piecesPerBox > 1) {
                             if ($boxes > 0 && $loosePieces > 0) {

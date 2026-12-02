@@ -759,8 +759,16 @@
                             $totalPieces = (int) ($item['total_pieces'] ?? ($ppb > 1 ? round(($item['qty_box'] ?? $item['qty'] ?? 0) * $ppb) : ($item['qty'] ?? 0)));
                             $sizeMode = $item['size_mode'] ?? 'std';
 
-                            $cLabel = !empty($item['unit']) ? $item['unit'] : (!empty($item['variant_unit']) && !in_array(strtolower($item['variant_unit']), ['pcs','piece','pieces']) ? $item['variant_unit'] : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
-                            $isCartonType = \App\Models\Product::isCartonMode($sizeMode) || ($ppb > 1 && $sizeMode !== 'by_pieces');
+                            $variantUnitRaw = trim((string)($item['variant_unit'] ?? ''));
+                            $variantUnitLower = strtolower($variantUnitRaw);
+                            $isPieceVariant = in_array($variantUnitLower, ['pcs', 'piece', 'pieces']);
+                            $productUnitRaw = trim((string)($item['unit'] ?? ''));
+                            $cLabel = ($variantUnitRaw !== '' && !$isPieceVariant)
+                                ? $variantUnitRaw
+                                : ($productUnitRaw !== '' && !in_array(strtolower($productUnitRaw), ['pcs', 'piece', 'pieces'])
+                                    ? $productUnitRaw
+                                    : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
+                            $isCartonType = !$isPieceVariant && (\App\Models\Product::isCartonMode($sizeMode) || ($ppb > 1 && $sizeMode !== 'by_pieces'));
                             if ($isCartonType) {
                                 $boxes = floor($totalPieces / $ppb);
                                 $loose = $totalPieces % $ppb;
@@ -885,10 +893,12 @@
                 $tp = (float)($it['total_pieces'] ?? 0);
                 $totalPiecesCount += $tp;
 
-                $vU = strtolower($it['variant_unit'] ?? '');
+                $vU = strtolower(trim((string)($it['variant_unit'] ?? '')));
                 $sM = $it['size_mode'] ?? 'std';
+                $isCartonOrBandalUnit = in_array($vU, ['carton', 'ctn', 'bundal', 'bundle', 'bndl']);
+                $isOtherExplicitUnit = ($vU !== '' && !$isCartonOrBandalUnit);
 
-                if (in_array($sM, ['by_cartons', 'by_bandal']) || $vU === 'carton' || $vU === 'ctn') {
+                if (!$isOtherExplicitUnit && (in_array($sM, ['by_cartons', 'by_bandal']) || $isCartonOrBandalUnit)) {
                     $b = floor($tp / $ppb);
                     $l = $tp % $ppb;
                     $totalCartonsCount += $b;
@@ -1862,7 +1872,13 @@
                                 $piecesPerBox;
 
 
-                            $cLabel = !empty($item['unit']) ? $item['unit'] : (!empty($item['variant_unit']) && !in_array(strtolower($item['variant_unit']), ['pcs','piece','pieces']) ? $item['variant_unit'] : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
+                            $variantUnitRaw = trim((string)($item['variant_unit'] ?? ''));
+                            $productUnitRaw = trim((string)($item['unit'] ?? ''));
+                            $cLabel = ($variantUnitRaw !== '' && !in_array(strtolower($variantUnitRaw), ['pcs','piece','pieces']))
+                                ? $variantUnitRaw
+                                : ($productUnitRaw !== '' && !in_array(strtolower($productUnitRaw), ['pcs','piece','pieces'])
+                                    ? $productUnitRaw
+                                    : (($sizeMode === 'by_bandal') ? 'Bndl' : 'Ctn'));
                             if (
                                 $boxes > 0
                                 &&

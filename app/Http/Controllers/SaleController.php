@@ -1320,6 +1320,13 @@ class SaleController extends Controller
                     $productName = $product->item_name;
                     $brandId = $product->brand_id;
                     $unitId = $product->unit_id;
+                    $variantUnitName = trim((string) ($vData['unit'] ?? ($liveVariant['unit'] ?? '')));
+                    if ($variantUnitName !== '') {
+                        $matchedVariantUnit = \App\Models\Unit::whereRaw('LOWER(name) = ?', [mb_strtolower($variantUnitName)])->first();
+                        if ($matchedVariantUnit) {
+                            $unitId = $matchedVariantUnit->id;
+                        }
+                    }
                     $sizeMode = $product->size_mode;
                 }
 
@@ -2368,7 +2375,9 @@ class SaleController extends Controller
 
             if ($ppb <= 0) $ppb = 1;
 
-            $variantUnit = $variant['unit'] ?? ($liveVariant['unit'] ?? ($item->product->unit->name ?? ''));
+            $variantUnit = trim((string) ($variant['unit'] ?? ($liveVariant['unit'] ?? '')));
+            $productUnit = trim((string) ($item->product->unit_name ?? ($item->product->unit->name ?? '')));
+            $effectiveUnit = $variantUnit !== '' ? $variantUnit : $productUnit;
 
             $totalPcs = (float) $item->total_pieces;
             if ($totalPcs <= 0 && (float) $item->qty > 0) {
@@ -2385,7 +2394,7 @@ class SaleController extends Controller
                 'item_name' => $item->is_manual ? ($item->product_name ?? 'Manual Product') . ' (Manual)' : ($item->product_name ?? $item->product->item_name ?? 'Item'),
                 'item_code' => $item->product->item_code ?? '',
                 'brand' => $item->product->brand->name ?? '',
-                'unit' => $item->product->unit_name ?? ($item->product->unit->name ?? ''),
+                'unit' => $effectiveUnit,
                 'qty' => (int) $totalPcs, // Use Pieces for Return Logic (Matches Price-Per-Piece)
                 'qty_box' => (float) $item->qty, // Store Box Count separately
                 'total_pieces' => (int) $totalPcs,
@@ -2398,7 +2407,7 @@ class SaleController extends Controller
                 'variant_name' => $variant['name'] ?? '',
                 'color_val' => $variant['color'] ?? '',
                 'size_val' => $variant['size'] ?? '',
-                'variant_unit' => $variantUnit,
+                'variant_unit' => $effectiveUnit,
                 'weight_per_piece' => $variant['weight_per_piece'] ?? $item->product->weight_per_piece ?? 0,
                 'color' => is_array($variant) ? $variant : [$item->color], // for legacy compatibility
                 'pieces_per_box' => $ppb,
