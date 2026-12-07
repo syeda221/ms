@@ -56,9 +56,12 @@ class BalanceService
 
         $this->ensureCustomerOpeningBalance($customer);
 
-        // Sum of all journal entries for this customer (includes Opening Balance journal entry)
+        $arId = $this->getAccountsReceivableId();
+
+        // Sum of all AR journal entries for this customer (excludes Cash/Bank change lines)
         $journalBalance = JournalEntry::where('party_type', Customer::class)
             ->where('party_id', $customer->id)
+            ->where('account_id', $arId)
             ->selectRaw('COALESCE(SUM(debit) - SUM(credit), 0) as balance')
             ->value('balance') ?? 0;
 
@@ -127,8 +130,11 @@ class BalanceService
      */
     public function getCustomerBalanceBeforeDate(int $customerId, string $date): float
     {
+        $arId = $this->getAccountsReceivableId();
+
         $journalBalance = JournalEntry::where('party_type', Customer::class)
             ->where('party_id', $customerId)
+            ->where('account_id', $arId)
             ->where('entry_date', '<', $date)
             ->selectRaw('COALESCE(SUM(debit) - SUM(credit), 0) as balance')
             ->value('balance') ?? 0;
@@ -152,13 +158,17 @@ class BalanceService
 
         $this->ensureCustomerOpeningBalance($customer);
 
+        $arId = $this->getAccountsReceivableId();
+
         // Get opening balance (balance before start date)
         $openingBalance = $this->getCustomerBalanceBeforeDate($customerId, $startDate);
 
-        // Get journal entries in range
+        // Get AR journal entries in range sorted chronologically
         $entries = JournalEntry::where('party_type', Customer::class)
             ->where('party_id', $customerId)
+            ->where('account_id', $arId)
             ->whereBetween('entry_date', [$startDate, $endDate])
+            ->orderBy('entry_date', 'asc')
             ->orderBy('id', 'asc')
             ->get();
 

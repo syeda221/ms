@@ -282,7 +282,7 @@ class VoucherController extends Controller
                         ->orderByDesc('id')
                         ->first();
                     $previousBalance = $priorLedger ? (float) $priorLedger->closing_balance : (float) ($party->opening_balance ?? 0.0);
-                    $balanceAfter = $previousBalance - (float) $voucher->total_amount;
+                    $balanceAfter = $previousBalance + (float) $voucher->total_amount;
                 }
             } elseif (in_array($voucher->type, ['customer', 'walkin'])) {
                 $party = DB::table('customers')->where('id', $voucher->party_id)->first();
@@ -394,18 +394,14 @@ class VoucherController extends Controller
                               ->orWhere('description', 'like', "%RVID-0{$cleanRvid}%");
                         }
                     })
+                    ->orderByDesc('id')
                     ->first();
                 if ($ledger) {
                     $previousBalance = (float) $ledger->previous_balance;
                     $balanceAfter = (float) $ledger->closing_balance;
                 } else {
-                    $priorLedger = DB::table('customer_ledgers')
-                        ->where('customer_id', $voucher->party_id)
-                        ->where('created_at', '<=', $voucherV2->created_at)
-                        ->orderByDesc('id')
-                        ->first();
-                    $previousBalance = $priorLedger ? (float) $priorLedger->closing_balance : 0.0;
-                    $balanceAfter = $previousBalance - (float) $voucher->total_amount;
+                    $balanceAfter = app(\App\Services\BalanceService::class)->getCustomerBalance((int) $voucher->party_id);
+                    $previousBalance = $balanceAfter + (float) $voucher->total_amount;
                 }
             }
 
@@ -481,6 +477,35 @@ class VoucherController extends Controller
             'receipt_date' => $normalizedReceiptDate,
             'entry_date' => $normalizedEntryDate
         ]);
+
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
 
         DB::beginTransaction();
         try {
@@ -564,119 +589,97 @@ class VoucherController extends Controller
                 }
             }
 
-            // ✅ V2 VOUCHER INTEGRATION (Primary Logic Now)
-            try {
-                \Log::info('V2 Integration Start. Type: '.$request->vendor_type.', ID: '.$request->vendor_id);
+            // ✅ V2 VOUCHER INTEGRATION (Atomic — never swallow errors)
+            \Log::info('V2 Integration Start. Type: '.$request->vendor_type.', ID: '.$request->vendor_id);
 
-                $vType = strtolower($request->vendor_type);
-                $partyType = null;
-                $creditAccountId = null;
-                $balanceService = app(\App\Services\BalanceService::class);
+            $vType = strtolower($request->vendor_type);
+            $partyType = null;
+            $creditAccountId = null;
+            $balanceService = app(\App\Services\BalanceService::class);
 
-                if ($vType == 'customer' || $vType == 'walkin') {
-                    $partyType = \App\Models\Customer::class;
-                    $creditAccountId = $balanceService->getAccountsReceivableId();
-                } elseif ($vType == 'vendor') {
-                    $partyType = \App\Models\Vendor::class;
-                    $creditAccountId = $balanceService->getAccountsPayableId();
-                } else {
-                    $partyType = \App\Models\Account::class;
-                    $creditAccountId = $request->vendor_id;
+            if ($vType == 'customer' || $vType == 'walkin') {
+                $partyType = \App\Models\Customer::class;
+                $creditAccountId = $balanceService->getAccountsReceivableId();
+            } elseif ($vType == 'vendor') {
+                $partyType = \App\Models\Vendor::class;
+                $creditAccountId = $balanceService->getAccountsPayableId();
+            } else {
+                $partyType = \App\Models\Account::class;
+                $creditAccountId = $request->vendor_id;
+            }
+
+            if (!$creditAccountId) {
+                throw new \Exception("Control/Credit account could not be resolved for party type: {$vType}");
+            }
+
+            $v2Lines = [];
+            foreach ($validRows as $row) {
+                $v2Lines[] = [
+                    'account_id' => $row['account_id'],
+                    'debit' => $row['amount'],
+                    'credit' => 0,
+                    'narration' => $row['narration'],
+                ];
+            }
+
+            $totalAmt = $computedTotal;
+            $v2Lines[] = [
+                'account_id' => $creditAccountId,
+                'debit' => 0,
+                'credit' => $totalAmt,
+                'narration' => 'Receipt from '.$request->vendor_type,
+            ];
+
+            app(\App\Services\VoucherService::class)->createVoucher([
+                'voucher_type' => 'receipt',
+                'date' => $request->receipt_date,
+                'status' => 'posted',
+                'party_type' => $partyType,
+                'party_id' => $request->vendor_id,
+                'remarks' => trim(($request->remarks ?? '')." (Ref: $rvid)"),
+            ], $v2Lines, auth()->id());
+
+            // ✅ Also update CustomerLedger / VendorLedger & sync master balance
+            if (($vType == 'customer' || $vType == 'walkin') && $totalAmt > 0) {
+                $latestLedger = CustomerLedger::where('customer_id', $request->vendor_id)->latest('id')->first();
+                $prevBal = $latestLedger ? (float) $latestLedger->closing_balance : (float) (
+                    \App\Models\Customer::find($request->vendor_id)->opening_balance ?? 0
+                );
+                $newBal = $prevBal - $totalAmt;
+                CustomerLedger::create([
+                    'customer_id'      => $request->vendor_id,
+                    'admin_or_user_id' => auth()->id() ?? 1,
+                    'previous_balance' => $prevBal,
+                    'opening_balance'  => 0,
+                    'closing_balance'  => $newBal,
+                    'description'      => 'Receipt Voucher '.$rvid,
+                ]);
+
+                $cust = \App\Models\Customer::find($request->vendor_id);
+                if ($cust) {
+                    $cust->previous_balance = $balanceService->getCustomerBalance((int) $request->vendor_id);
+                    $cust->save();
                 }
+            } elseif ($vType == 'vendor' && $totalAmt > 0) {
+                $latestLedger = VendorLedger::where('vendor_id', $request->vendor_id)->latest('id')->first();
+                $prevBal = $latestLedger ? (float) $latestLedger->closing_balance : (float) (
+                    \App\Models\Vendor::find($request->vendor_id)->opening_balance ?? 0
+                );
+                $newBal = $prevBal + $totalAmt;
+                VendorLedger::create([
+                    'vendor_id'        => $request->vendor_id,
+                    'admin_or_user_id' => auth()->id() ?? 1,
+                    'previous_balance' => $prevBal,
+                    'opening_balance'  => 0,
+                    'closing_balance'  => $newBal,
+                    'description'      => 'Receipt Voucher '.$rvid,
+                ]);
 
-                if ($creditAccountId) {
-                    $v2Lines = [];
-                    // DEBIT SIDE (Cash/Bank) - From Row Inputs
-                    if ($request->row_account_id && $request->amount) {
-                        foreach ($request->row_account_id as $idx => $accId) {
-                            $amt = (float) ($request->amount[$idx] ?? 0);
-                            if ($amt > 0) {
-                                $v2Lines[] = [
-                                    'account_id' => $accId,
-                                    'debit' => $amt,
-                                    'credit' => 0,
-                                    'narration' => $request->narration_text[$idx] ?? 'Receipt',
-                                ];
-                            }
-                        }
-                    }
-
-                    // CREDIT SIDE (Customer/AR) - Total Amount
-                    $totalAmt = (float) $request->total_amount;
-                    if ($totalAmt > 0) {
-                        $v2Lines[] = [
-                            'account_id' => $creditAccountId,
-                            'debit' => 0,
-                            'credit' => $totalAmt,
-                            'narration' => 'Receipt from '.$request->vendor_type,
-                        ];
-                    }
-
-                    $v2Master = null;
-                    if (! empty($v2Lines)) {
-                        $v2Master = app(\App\Services\VoucherService::class)->createVoucher([
-                            'voucher_type' => 'receipt',
-                            'date' => $request->receipt_date,
-                            'status' => 'posted',
-                            'party_type' => $partyType,
-                            'party_id' => $request->vendor_id,
-                            'remarks' => $request->remarks." (Ref: $rvid)",
-                        ], $v2Lines, auth()->id());
-
-                        \Log::info('V2 Voucher Created Successfully.');
-
-                        // ✅ Also update CustomerLedger / VendorLedger for correct balance display
-                        if (($vType == 'customer' || $vType == 'walkin') && $totalAmt > 0) {
-                            $latestLedger = CustomerLedger::where('customer_id', $request->vendor_id)->latest('id')->first();
-                            $prevBal = $latestLedger ? (float) $latestLedger->closing_balance : (float) (
-                                \App\Models\Customer::find($request->vendor_id)->opening_balance ?? 0
-                            );
-                            $newBal = $prevBal - $totalAmt; // Payment received → balance reduces
-                            CustomerLedger::create([
-                                'customer_id'      => $request->vendor_id,
-                                'admin_or_user_id' => auth()->id() ?? 1,
-                                'previous_balance' => $prevBal,
-                                'opening_balance'  => 0,
-                                'closing_balance'  => $newBal,
-                                'description'      => 'Receipt Voucher '.$rvid,
-                            ]);
-
-                            $cust = \App\Models\Customer::find($request->vendor_id);
-                            if ($cust) {
-                                $cust->previous_balance = $newBal;
-                                $cust->save();
-                            }
-                        } elseif ($vType == 'vendor' && $totalAmt > 0) {
-                            $latestLedger = VendorLedger::where('vendor_id', $request->vendor_id)->latest('id')->first();
-                            $prevBal = $latestLedger ? (float) $latestLedger->closing_balance : (float) (
-                                \App\Models\Vendor::find($request->vendor_id)->opening_balance ?? 0
-                            );
-                            $newBal = $prevBal + $totalAmt;
-                            VendorLedger::create([
-                                'vendor_id'        => $request->vendor_id,
-                                'admin_or_user_id' => auth()->id() ?? 1,
-                                'previous_balance' => $prevBal,
-                                'opening_balance'  => 0,
-                                'closing_balance'  => $newBal,
-                                'description'      => 'Receipt Voucher '.$rvid,
-                            ]);
-
-                            $vend = \App\Models\Vendor::find($request->vendor_id);
-                            if ($vend) {
-                                $vend->previous_balance = $newBal;
-                                $vend->save();
-                            }
-                        }
-
-                    } else {
-                        \Log::warning('V2 Lines Empty. Total Amt: '.$totalAmt);
-                    }
-                } else {
-                    \Log::warning("Credit Account ID missing for type: $vType");
+                $vend = \App\Models\Vendor::find($request->vendor_id);
+                if ($vend) {
+                    $vend->previous_balance = $balanceService->getVendorBalance((int) $request->vendor_id);
+                    $vend->save();
                 }
-            } catch (\Exception $e) {
-                \Log::error('V2 Sync Error: '.$e->getMessage());
-                // Silently fail or return error message if preferred, but usually we log.
             }
 
             DB::commit();
@@ -736,6 +739,35 @@ class VoucherController extends Controller
             'receipt_date' => $normalizedReceiptDate,
             'entry_date' => $normalizedEntryDate
         ]);
+
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
 
         DB::beginTransaction();
         try {
@@ -1418,7 +1450,7 @@ class VoucherController extends Controller
                     $data[] = $customer;
                 }
             } elseif (is_numeric($type)) {
-                $query = \App\Models\Account::where('account_head_id', $type);
+                $query = \App\Models\Account::where('head_id', $type);
                 if ($search) {
                     $query->where(function($q) use ($search) {
                         $q->where('title', 'like', "%{$search}%")
@@ -1467,6 +1499,35 @@ class VoucherController extends Controller
         $request->merge([
             'entry_date' => $normalizedEntryDate
         ]);
+
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
 
         DB::beginTransaction();
         try {
@@ -1817,6 +1878,35 @@ class VoucherController extends Controller
 
     public function destroyReceiptVoucher($id)
     {
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
+
         DB::beginTransaction();
         try {
             // 1. Try finding V2 VoucherMaster
@@ -1873,6 +1963,14 @@ class VoucherController extends Controller
                 }
 
                 $voucherMaster->delete();
+
+                if ($partyId && $voucherMaster->party_type === \App\Models\Customer::class) {
+                    $cust = \App\Models\Customer::find($partyId);
+                    if ($cust) {
+                        $cust->previous_balance = app(\App\Services\BalanceService::class)->getCustomerBalance((int) $partyId);
+                        $cust->save();
+                    }
+                }
             }
 
             if ($legacyRec) {
@@ -1925,6 +2023,35 @@ class VoucherController extends Controller
 
     public function destroyPaymentVoucher($id)
     {
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
+
         DB::beginTransaction();
         try {
             // 1. Try finding V2 VoucherMaster
@@ -1979,6 +2106,14 @@ class VoucherController extends Controller
                 }
 
                 $voucherMaster->delete();
+
+                if ($partyId && $voucherMaster->party_type === \App\Models\Customer::class) {
+                    $cust = \App\Models\Customer::find($partyId);
+                    if ($cust) {
+                        $cust->previous_balance = app(\App\Services\BalanceService::class)->getCustomerBalance((int) $partyId);
+                        $cust->save();
+                    }
+                }
             }
 
             if ($legacyPayment) {
@@ -2031,6 +2166,35 @@ class VoucherController extends Controller
 
     public function destroyExpenseVoucher($id)
     {
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
+
         DB::beginTransaction();
         try {
             $expense = ExpenseVoucher::find($id);
@@ -2101,6 +2265,35 @@ class VoucherController extends Controller
             }
             return back()->with('error', 'Source party and Destination party cannot be the same.');
         }
+
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
 
         DB::beginTransaction();
         try {
@@ -2266,13 +2459,12 @@ class VoucherController extends Controller
                 }
             } else {
                 if ($apId && $dstPartyModel) {
-                    $vendDebit = ($request->source_party_type === 'customer') ? $amount : 0;
-                    $vendCredit = ($request->source_party_type === 'customer') ? 0 : $amount;
+                    // Increasing vendor payable in both VendorLedger (+amount) and JournalEntry (Credit AP)
                     $journalService->recordEntry(
                         $voucher,
                         $apId,
-                        $vendDebit,
-                        $vendCredit,
+                        0,
+                        $amount,
                         "Party Transfer from {$sourceName} (Ref: {$tvid})" . ($remarks ? " - {$remarks}" : ""),
                         $date,
                         $dstPartyModel
@@ -2310,6 +2502,35 @@ class VoucherController extends Controller
      */
     public function destroyPartyTransferVoucher($id)
     {
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
+
         DB::beginTransaction();
         try {
             $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
@@ -2374,6 +2595,35 @@ class VoucherController extends Controller
             }
             return back()->with('error', 'Source Account and Destination Account cannot be the same.');
         }
+
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
 
         DB::beginTransaction();
         try {
@@ -2483,6 +2733,35 @@ class VoucherController extends Controller
      */
     public function destroyInternalTransferVoucher($id)
     {
+        $request->validate([
+            'vendor_type' => 'required',
+            'vendor_id' => 'required',
+            'row_account_id' => 'required|array|min:1',
+            'amount' => 'required|array|min:1',
+        ]);
+
+        // Compute authoritative total from valid (account_id, amount > 0) rows
+        $validRows = [];
+        $computedTotal = 0.0;
+        foreach ($request->input('row_account_id', []) as $idx => $accId) {
+            $amt = (float) ($request->input("amount.{$idx}", 0));
+            if (!empty($accId) && $amt > 0) {
+                $validRows[] = [
+                    'account_id' => (int) $accId,
+                    'amount' => round($amt, 2),
+                    'narration' => $request->input("narration_text.{$idx}") ?: 'Receipt',
+                ];
+                $computedTotal += round($amt, 2);
+            }
+        }
+        $computedTotal = round($computedTotal, 2);
+        if (empty($validRows) || $computedTotal <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'amount' => 'Please select a valid Deposit Account and enter an amount greater than 0.',
+            ]);
+        }
+        $request->merge(['total_amount' => $computedTotal]);
+
         DB::beginTransaction();
         try {
             $voucherMaster = \App\Models\VoucherMaster::where('id', $id)

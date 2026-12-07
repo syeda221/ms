@@ -110,15 +110,20 @@ class VoucherService
             
             $includeParty = true;
 
-            // Logic to prevent linking Customer/Vendor to the Cash side of the transaction
-            // Receipt: Dr Cash (No Party), Cr Receivable (Party)
-            if ($voucher->voucher_type === VoucherMaster::TYPE_RECEIPT && $detail->debit > 0) {
-                $includeParty = false;
-            }
-            
-            // Payment: Dr Payable (Party), Cr Cash (No Party)
-            if ($voucher->voucher_type === VoucherMaster::TYPE_PAYMENT && $detail->credit > 0) {
-                $includeParty = false;
+            // Logic to prevent linking Customer/Vendor to the Cash/Bank side of the transaction
+            // Receipt / Payment: ONLY attach Party to their Control Account (AR for Customer, AP for Vendor)
+            if (in_array($voucher->voucher_type, [VoucherMaster::TYPE_RECEIPT, VoucherMaster::TYPE_PAYMENT], true) && $voucher->party_type) {
+                $balanceService = app(\App\Services\BalanceService::class);
+                $arId = $balanceService->getAccountsReceivableId();
+                $apId = $balanceService->getAccountsPayableId();
+
+                if ($voucher->party_type === \App\Models\Customer::class && (int) $detail->account_id !== (int) $arId) {
+                    $includeParty = false;
+                } elseif ($voucher->party_type === \App\Models\Vendor::class && (int) $detail->account_id !== (int) $apId) {
+                    $includeParty = false;
+                } elseif ($voucher->party_type === \App\Models\Account::class && (int) $detail->account_id !== (int) $voucher->party_id) {
+                    $includeParty = false;
+                }
             }
 
             // Journal / Returns: Only link party to their Control Account

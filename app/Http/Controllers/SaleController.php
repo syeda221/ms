@@ -925,15 +925,18 @@ class SaleController extends Controller
 
         // Find the Journal Entry for this Sale (Debit side)
         // We look for the entry by its description which matches the invoice number
+        $arId = app(\App\Services\BalanceService::class)->getAccountsReceivableId();
         $journalEntry = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
             ->where('party_id', $sale->customer_id)
+            ->where('account_id', $arId)
             ->where('description', "Sale Invoice #{$sale->invoice_no}")
             ->first();
 
         if ($journalEntry && $sale->customer_id) {
-            // Calculate Previous Balance: Sum of (Dr - Cr) for all entries BEFORE this one
+            // Calculate Previous Balance: Sum of (Dr - Cr) for all AR entries BEFORE this one
             $previousBalance = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
                 ->where('party_id', $sale->customer_id)
+                ->where('account_id', $arId)
                 ->where('id', '<', $journalEntry->id)
                 ->sum(\Illuminate\Support\Facades\DB::raw('debit - credit'));
         } else {

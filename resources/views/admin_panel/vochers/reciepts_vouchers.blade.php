@@ -333,7 +333,7 @@
                                         </td>
                                         <td>
                                             <select name="row_account_id[]" class="rv-input rowAccountSub">
-                                                <option disabled selected>Select Account</option>
+                                                <option value="">Select Account</option>
                                             </select>
                                         </td>
                                         <td>
@@ -747,7 +747,7 @@
                     </td>
                     <td>
                         <select name="row_account_id[]" class="rv-input rowAccountSub">
-                            <option disabled selected>Select Account</option>
+                            <option value="">Select Account</option>
                         </select>
                     </td>
                     <td>
@@ -790,6 +790,24 @@
                         icon: 'warning',
                         title: 'Amount Required',
                         text: 'Please enter a valid Amount greater than 0.'
+                    });
+                    return;
+                }
+
+                let missingAcc = false;
+                $('#voucherTable tbody tr').each(function() {
+                    let rowAmt = parseFloat($(this).find('.amount').val()) || 0;
+                    let rowAcc = $(this).find('.rowAccountSub').val();
+                    if (rowAmt > 0 && !rowAcc) {
+                        missingAcc = true;
+                        return false;
+                    }
+                });
+                if (missingAcc) {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Account Required',
+                        text: 'Please select an Account for every row that has an amount.'
                     });
                     return;
                 }

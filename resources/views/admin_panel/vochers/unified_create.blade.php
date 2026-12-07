@@ -1802,6 +1802,20 @@
         $('.voucher-form').on('submit', function(e) {
             e.preventDefault();
             var $form = $(this);
+
+            // Ensure hidden total_amount mirrors active amount input before FormData is built
+            if ($('#pi_amount').length) {
+                $('#pi_total_amount').val($('#pi_amount').val());
+            }
+            if ($('#po_amount').length) {
+                $('#po_total_amount').val($('#po_amount').val());
+            }
+
+            if (typeof this.checkValidity === 'function' && !this.checkValidity()) {
+                this.reportValidity();
+                return;
+            }
+
             var action = $form.data('action');
             var formData = new FormData(this);
 

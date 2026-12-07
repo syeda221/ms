@@ -378,7 +378,7 @@ class CustomerController extends Controller
         $userId = Auth::id();
 
         // Save the payment
-        CustomerPayment::create([
+        $payment = CustomerPayment::create([
             'customer_id' => $request->customer_id,
             'admin_or_user_id' => $userId,
             'amount' => $request->amount,
@@ -386,6 +386,27 @@ class CustomerController extends Controller
             'payment_date' => $request->payment_date,
             'note' => $request->note,
         ]);
+
+        // Also record in JournalEntry (AR) so Statement of Account & BalanceService stay in sync
+        $cust = Customer::find($request->customer_id);
+        if ($cust && (float) $request->amount > 0) {
+            $balanceService = app(\App\Services\BalanceService::class);
+            $journalService = app(\App\Services\JournalEntryService::class);
+            $arId = $balanceService->getAccountsReceivableId();
+            $amt = (float) $request->amount;
+            $debit = $request->adjustment_type === 'plus' ? $amt : 0;
+            $credit = $request->adjustment_type === 'minus' ? $amt : 0;
+
+            $journalService->recordEntry(
+                $payment,
+                $arId,
+                $debit,
+                $credit,
+                'Payment: ' . ($request->note ?? $request->payment_method),
+                $request->payment_date,
+                $cust
+            );
+        }
 
         // Get latest ledger record to calculate new balance
         $latestLedger = CustomerLedger::where('customer_id', $request->customer_id)->latest()->first();

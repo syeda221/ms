@@ -2774,13 +2774,19 @@ class ReportingController extends Controller
     {
         try {
             if ($sourceType === \App\Models\VoucherMaster::class && $sourceId) {
-                // Look at VoucherDetail for the debit side (cash/bank account)
-                $voucherDetail = \App\Models\VoucherDetail::where('voucher_master_id', $sourceId)
-                    ->where('debit', '>', 0)
-                    ->first();
-                if ($voucherDetail && $voucherDetail->account_id) {
-                    $account = \App\Models\Account::find($voucherDetail->account_id);
-                    return $account ? $account->title : '';
+                $vm = \App\Models\VoucherMaster::find($sourceId);
+                if ($vm && $vm->voucher_type === \App\Models\VoucherMaster::TYPE_RECEIPT) {
+                    $cashBankTitles = \App\Models\VoucherDetail::where('voucher_master_id', $sourceId)
+                        ->where('debit', '>', 0)
+                        ->join('accounts', 'accounts.id', '=', 'voucher_details.account_id')
+                        ->pluck('accounts.title')
+                        ->filter()
+                        ->unique()
+                        ->values()
+                        ->all();
+                    if (!empty($cashBankTitles)) {
+                        return implode(', ', $cashBankTitles);
+                    }
                 }
             } elseif ($sourceType === \App\Models\PaymentVoucher::class && $sourceId) {
                 $pv = \App\Models\PaymentVoucher::find($sourceId);
