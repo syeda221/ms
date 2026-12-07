@@ -920,35 +920,7 @@ class SaleController extends Controller
         $isEstimate = request()->query('type') === 'estimate';
 
         // Calculate Balances for Invoice
-        $previousBalance = 0;
-        $currentBalance = 0;
-
-        // Find the Journal Entry for this Sale (Debit side)
-        // We look for the entry by its description which matches the invoice number
-        $arId = app(\App\Services\BalanceService::class)->getAccountsReceivableId();
-        $journalEntry = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
-            ->where('party_id', $sale->customer_id)
-            ->where('account_id', $arId)
-            ->where('description', "Sale Invoice #{$sale->invoice_no}")
-            ->first();
-
-        if ($journalEntry && $sale->customer_id) {
-            // Calculate Previous Balance: Sum of (Dr - Cr) for all AR entries BEFORE this one
-            $previousBalance = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
-                ->where('party_id', $sale->customer_id)
-                ->where('account_id', $arId)
-                ->where('id', '<', $journalEntry->id)
-                ->sum(\Illuminate\Support\Facades\DB::raw('debit - credit'));
-        } else {
-            // Fallback if no journal entry (not posted yet)
-            // The customer's current balance is effectively the previous balance before this sale is posted
-            if ($sale->customer_id) {
-                $balanceService = app(\App\Services\BalanceService::class);
-                $previousBalance = $balanceService->getCustomerBalance($sale->customer_id);
-            } else {
-                $previousBalance = 0;
-            }
-        }
+        $previousBalance = $this->resolvePreviousBalanceForSale($sale);
         $currentBalance = $previousBalance + $sale->total_net;
 
         return view('admin_panel.sale.saleinvoice', [
@@ -1042,28 +1014,8 @@ class SaleController extends Controller
         $sale = Sale::with('customer_relation')->findOrFail($id);
         $items = $this->_getSaleItems($sale);
 
-        // Logic for Previous Balance (copied from saleinvoice)
-        $journalEntry = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
-            ->where('party_id', $sale->customer_id)
-            ->where('description', "Sale Invoice #{$sale->invoice_no}")
-            ->first();
-
-        $previousBalance = 0;
-        $currentBalance = 0;
-
-        if ($journalEntry && $sale->customer_id) {
-            // Calculate Previous Balance: Sum of (Dr - Cr) for all entries BEFORE this one
-            $previousBalance = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
-                ->where('party_id', $sale->customer_id)
-                ->where('id', '<', $journalEntry->id)
-                ->sum(\Illuminate\Support\Facades\DB::raw('debit - credit'));
-        } else {
-            // Fallback if no journal entry (legacy or draft)
-            if ($sale->customer_id) {
-                $balanceService = app(\App\Services\BalanceService::class);
-                $previousBalance = $balanceService->getCustomerBalance($sale->customer_id);
-            }
-        }
+        // Calculate Previous Balance using strict AR journal entries
+        $previousBalance = $this->resolvePreviousBalanceForSale($sale);
         $currentBalance = $previousBalance + $sale->total_net;
 
         return view('admin_panel.sale.salereceipt', [
@@ -1072,6 +1024,35 @@ class SaleController extends Controller
             'previousBalance' => $previousBalance,
             'currentBalance' => $currentBalance,
         ]);
+    }
+
+    /**
+     * Resolve customer's previous receivable balance immediately prior to the given sale.
+     */
+    private function resolvePreviousBalanceForSale(Sale $sale): float
+    {
+        if (! $sale->customer_id) {
+            return 0.0;
+        }
+
+        $balanceService = app(\App\Services\BalanceService::class);
+        $arId = $balanceService->getAccountsReceivableId();
+
+        $journalEntry = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
+            ->where('party_id', $sale->customer_id)
+            ->where('account_id', $arId)
+            ->where('description', "Sale Invoice #{$sale->invoice_no}")
+            ->first();
+
+        if ($journalEntry) {
+            return (float) \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
+                ->where('party_id', $sale->customer_id)
+                ->where('account_id', $arId)
+                ->where('id', '<', $journalEntry->id)
+                ->sum(\Illuminate\Support\Facades\DB::raw('debit - credit'));
+        }
+
+        return $balanceService->getCustomerBalance($sale->customer_id);
     }
 
     public function postFinal(Request $request)
