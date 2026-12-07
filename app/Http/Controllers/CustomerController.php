@@ -44,7 +44,7 @@ class CustomerController extends Controller
         $customer = Customer::findOrFail($id);
 
         $data = $customer->toArray();
-        $data['previous_balance'] = $customer->previous_balance;
+        $data['previous_balance'] = app(\App\Services\BalanceService::class)->getCustomerBalance($customer->id);
         $data['balance_range'] = $customer->balance_range ?? 0;
 
         // Map status to remarks if needed by frontend
@@ -78,10 +78,10 @@ class CustomerController extends Controller
     // Add this in CustomerController
     public function getCustomerLedger($id)
     {
-        $ledger = CustomerLedger::where('customer_id', $id)->latest()->first();
+        $closingBalance = app(\App\Services\BalanceService::class)->getCustomerBalance((int) $id);
 
         return response()->json([
-            'closing_balance' => $ledger->closing_balance,
+            'closing_balance' => number_format($closingBalance, 2, '.', ''),
         ]);
     }
 
