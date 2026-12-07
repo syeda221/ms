@@ -982,11 +982,30 @@ class SaleController extends Controller
             ->orderBy('title')
             ->get();
 
+        // Fetch existing receipt account(s) & amount(s) saved against this sale
+        $transactionService = app(\App\Services\TransactionService::class);
+        $receiptData = $transactionService->getReceiptDataForSale($sale, $accounts->pluck('id')->all());
+        $editReceipts = $receiptData['receipts'];
+        $editChangeAccountId = $receiptData['change_account_id'];
+
+        // Ensure historical receipt / change accounts remain selectable even if inactivated or under another head
+        $referencedAccountIds = collect($editReceipts)->pluck('account_id')
+            ->push($editChangeAccountId)
+            ->filter()
+            ->map(fn ($accId) => (int) $accId)
+            ->unique()
+            ->values();
+        $missingAccountIds = $referencedAccountIds->diff($accounts->pluck('id')->map(fn ($accId) => (int) $accId));
+        if ($missingAccountIds->isNotEmpty()) {
+            $extraAccounts = \App\Models\Account::whereIn('id', $missingAccountIds->all())->orderBy('title')->get();
+            $accounts = $accounts->concat($extraAccounts)->unique('id')->values();
+        }
+
         // 3. Reuse nextInvoiceNumber var for current invoice no (view expects this variable name)
         $nextInvoiceNumber = $sale->invoice_no;
 
         // 4. Return the Edit Sale View
-        return view('admin_panel.sale.edit_sale', compact('warehouse', 'customer', 'nextInvoiceNumber', 'accounts', 'sale', 'recentProducts', 'allSeries', 'activePrefix'));
+        return view('admin_panel.sale.edit_sale', compact('warehouse', 'customer', 'nextInvoiceNumber', 'accounts', 'sale', 'recentProducts', 'allSeries', 'activePrefix', 'editReceipts', 'editChangeAccountId'));
     }
 
     public function updatesale(Request $request, $id)
@@ -2466,36 +2485,52 @@ class SaleController extends Controller
 
         // 2. Reverse and delete Vouchers & Journal Entries
         $journalService = app(\App\Services\JournalEntryService::class);
+        $invoiceNo = trim((string) ($sale->invoice_no ?? ''));
 
-        // Find all VoucherMaster records related to this sale (JV and RV)
-        $vouchers = \App\Models\VoucherMaster::where('remarks', 'like', "%#{$sale->invoice_no}%")->get();
-        foreach ($vouchers as $voucher) {
-            // Reverse account balances and delete journal entries
-            $journalService->reverseEntriesForSource($voucher);
+        if ($invoiceNo !== '') {
+            // Find all VoucherMaster records related to this exact sale invoice (JV and RV)
+            $vouchers = \App\Models\VoucherMaster::with('details')
+                ->where(function ($q) use ($invoiceNo) {
+                    $q->where('remarks', 'like', "%#{$invoiceNo}%")
+                        ->orWhereHas('details', function ($dq) use ($invoiceNo) {
+                            $dq->where('narration', 'like', "%#{$invoiceNo}%");
+                        });
+                })
+                ->get()
+                ->filter(function ($voucher) use ($invoiceNo) {
+                    return \App\Services\TransactionService::matchesInvoiceToken($voucher->remarks, $invoiceNo)
+                        || $voucher->details->contains(fn ($d) => \App\Services\TransactionService::matchesInvoiceToken($d->narration, $invoiceNo));
+                });
 
-            // Delete details
-            \App\Models\VoucherDetail::where('voucher_master_id', $voucher->id)->delete();
+            foreach ($vouchers as $voucher) {
+                // Reverse account balances and delete journal entries
+                $journalService->reverseEntriesForSource($voucher);
 
-            // Delete master
-            $voucher->delete();
-        }
+                // Delete details
+                \App\Models\VoucherDetail::where('voucher_master_id', $voucher->id)->delete();
 
-        // 3. Rollback Legacy Customer Ledger & Customer Master Balance
-        $ledgerEntries = \App\Models\CustomerLedger::where('customer_id', $sale->customer_id)
-            ->where('description', 'like', "%#{$sale->invoice_no}%")
-            ->get();
+                // Delete master
+                $voucher->delete();
+            }
 
-        $totalNetImpact = 0;
-        foreach ($ledgerEntries as $entry) {
-            $totalNetImpact += ($entry->closing_balance - $entry->previous_balance);
-            $entry->delete();
-        }
+            // 3. Rollback Legacy Customer Ledger & Customer Master Balance
+            $ledgerEntries = \App\Models\CustomerLedger::where('customer_id', $sale->customer_id)
+                ->where('description', 'like', "%#{$invoiceNo}%")
+                ->get()
+                ->filter(fn ($entry) => \App\Services\TransactionService::matchesInvoiceToken($entry->description, $invoiceNo));
 
-        if ($totalNetImpact != 0) {
-            $cust = \App\Models\Customer::find($sale->customer_id);
-            if ($cust) {
-                $cust->previous_balance -= $totalNetImpact;
-                $cust->save();
+            $totalNetImpact = 0;
+            foreach ($ledgerEntries as $entry) {
+                $totalNetImpact += ($entry->closing_balance - $entry->previous_balance);
+                $entry->delete();
+            }
+
+            if ($totalNetImpact != 0) {
+                $cust = \App\Models\Customer::find($sale->customer_id);
+                if ($cust) {
+                    $cust->previous_balance -= $totalNetImpact;
+                    $cust->save();
+                }
             }
         }
     }

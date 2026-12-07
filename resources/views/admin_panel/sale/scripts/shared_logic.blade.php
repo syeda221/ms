@@ -1680,6 +1680,7 @@
             $('#receiptsTotal').text(sum.toFixed(2));
             updateGrandTotals();
         }
+        window.recomputeReceipts();
 
         // --- Sidebar Direct Add Product ---
         $(document).on('click', '.add-product-direct-btn', function() {

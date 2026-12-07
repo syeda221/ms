@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\Account;
 use App\Models\Customer;
+use App\Models\JournalEntry;
+use App\Models\ReceiptsVoucher;
 use App\Models\Sale;
 use App\Models\VoucherMaster;
 
@@ -546,6 +549,185 @@ class TransactionService
 
         } catch (\Exception $e) {
             \Log::error('TransactionService Sale Return Voucher Error: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Check whether text mentions `#<invoiceNo>` as an exact token so `#INV-1` never matches `#INV-10`.
+     */
+    public static function matchesInvoiceToken(?string $text, string $invoiceNo): bool
+    {
+        $invoiceNo = trim($invoiceNo);
+        if ($invoiceNo === '' || $text === null || $text === '') {
+            return false;
+        }
+
+        $pattern = '/(?:^|[^A-Za-z0-9_-])#' . preg_quote($invoiceNo, '/') . '(?![A-Za-z0-9_-])/';
+
+        return (bool) preg_match($pattern, $text);
+    }
+
+    /**
+     * Retrieve saved receipt allocations (account_id + amount) and change account for editing a sale.
+     *
+     * Priority:
+     * 1. Receipt VoucherMaster + VoucherDetail debit lines created by createReceiptFromSale().
+     * 2. Legacy JournalEntry cash/bank debit lines referencing this invoice.
+     * 3. Legacy ReceiptsVoucher JSON allocations referencing this invoice.
+     * 4. Sale header cash / paid_amount (for unposted bookings/quotations or legacy sales).
+     */
+    public function getReceiptDataForSale(Sale $sale, array $cashBankAccountIds = []): array
+    {
+        $invoiceNo = trim((string) ($sale->invoice_no ?? ''));
+        $changeAccountId = $sale->change_account_id ? (int) $sale->change_account_id : null;
+        $receipts = [];
+
+        if (empty($cashBankAccountIds)) {
+            $cashBankAccountIds = Account::whereHas('head', function ($q) {
+                $q->whereIn('name', ['Cash', 'Bank']);
+            })->pluck('id')->map(fn ($id) => (int) $id)->all();
+        } else {
+            $cashBankAccountIds = array_values(array_map('intval', $cashBankAccountIds));
+        }
+
+        // 1. Primary source: posted/draft receipt VoucherMaster rows for this invoice
+        if ($invoiceNo !== '') {
+            $vouchers = VoucherMaster::with('details')
+                ->where('voucher_type', VoucherMaster::TYPE_RECEIPT)
+                ->where('status', '!=', VoucherMaster::STATUS_CANCELLED)
+                ->where(function ($q) use ($invoiceNo) {
+                    $q->where('remarks', 'like', "%#{$invoiceNo}%")
+                        ->orWhereHas('details', function ($dq) use ($invoiceNo) {
+                            $dq->where('narration', 'like', "%#{$invoiceNo}%");
+                        });
+                })
+                ->orderBy('id')
+                ->get();
+
+            foreach ($vouchers as $voucher) {
+                $matchedVoucher = self::matchesInvoiceToken($voucher->remarks, $invoiceNo)
+                    || $voucher->details->contains(fn ($d) => self::matchesInvoiceToken($d->narration, $invoiceNo));
+
+                if (! $matchedVoucher) {
+                    continue;
+                }
+
+                foreach ($voucher->details as $detail) {
+                    $debit = (float) ($detail->debit ?? 0);
+                    $credit = (float) ($detail->credit ?? 0);
+
+                    if ($debit > 0 && $detail->account_id) {
+                        $receipts[] = [
+                            'account_id' => (int) $detail->account_id,
+                            'amount' => round($debit, 2),
+                        ];
+                    }
+
+                    if (! $changeAccountId && $credit > 0 && $detail->account_id && stripos((string) $detail->narration, 'change returned') !== false) {
+                        $changeAccountId = (int) $detail->account_id;
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback: JournalEntry debit lines on Cash/Bank accounts referencing this invoice
+        if (empty($receipts) && $invoiceNo !== '' && ! empty($cashBankAccountIds)) {
+            $journalEntries = JournalEntry::whereIn('account_id', $cashBankAccountIds)
+                ->where('debit', '>', 0)
+                ->where('description', 'like', "%#{$invoiceNo}%")
+                ->orderBy('id')
+                ->get();
+
+            foreach ($journalEntries as $entry) {
+                $desc = (string) ($entry->description ?? '');
+                $lowerDesc = strtolower($desc);
+                if (str_contains($lowerDesc, 'reversal') || str_contains($lowerDesc, 'return') || str_contains($lowerDesc, 'refund')) {
+                    continue;
+                }
+                if (self::matchesInvoiceToken($desc, $invoiceNo) && $entry->account_id) {
+                    $receipts[] = [
+                        'account_id' => (int) $entry->account_id,
+                        'amount' => round((float) $entry->debit, 2),
+                    ];
+                }
+            }
+        }
+
+        // 3. Fallback: Legacy ReceiptsVoucher records linked to this invoice
+        if (empty($receipts) && $invoiceNo !== '') {
+            $legacyVouchers = ReceiptsVoucher::where('remarks', 'like', "%#{$invoiceNo}%")
+                ->orderBy('id')
+                ->get();
+
+            foreach ($legacyVouchers as $rv) {
+                if (! self::matchesInvoiceToken($rv->remarks, $invoiceNo)) {
+                    continue;
+                }
+                $accIds = json_decode($rv->row_account_id ?? '[]', true);
+                $amounts = json_decode($rv->row_amount ?? '[]', true);
+                if (! is_array($accIds) || ! is_array($amounts)) {
+                    continue;
+                }
+                foreach ($accIds as $idx => $accId) {
+                    $amt = (float) ($amounts[$idx] ?? 0);
+                    if (! empty($accId) && $amt > 0) {
+                        $receipts[] = [
+                            'account_id' => (int) $accId,
+                            'amount' => round($amt, 2),
+                        ];
+                    }
+                }
+            }
+        }
+
+        // 4. Fallback: Sale header cash / paid_amount (bookings, quotations, or header-only legacy sales)
+        if (empty($receipts)) {
+            $rawCash = (float) ($sale->cash ?? 0);
+            $fallbackAmount = $rawCash > 0 ? $rawCash : (float) ($sale->paid_amount ?? 0);
+
+            if ($fallbackAmount > 0) {
+                $fallbackAccountId = $changeAccountId ?: $this->resolveDefaultReceiptAccountId($cashBankAccountIds);
+                if ($fallbackAccountId) {
+                    $receipts[] = [
+                        'account_id' => (int) $fallbackAccountId,
+                        'amount' => round($fallbackAmount, 2),
+                    ];
+                }
+            }
+        }
+
+        return [
+            'receipts' => $receipts,
+            'change_account_id' => $changeAccountId,
+        ];
+    }
+
+    /**
+     * Resolve the default Cash/Easypaisa receipt account ID for fallback rows.
+     */
+    private function resolveDefaultReceiptAccountId(array $cashBankAccountIds = []): ?int
+    {
+        if (! empty($cashBankAccountIds)) {
+            $preferred = Account::whereIn('id', $cashBankAccountIds)
+                ->orderBy('title')
+                ->get()
+                ->first(function ($acc) {
+                    $title = strtolower((string) $acc->title);
+
+                    return str_contains($title, 'cash') || str_contains($title, 'easypaisa');
+                });
+
+            if ($preferred) {
+                return (int) $preferred->id;
+            }
+
+            return (int) $cashBankAccountIds[0];
+        }
+
+        try {
+            return app(BalanceService::class)->getCashAccountId();
+        } catch (\Throwable $e) {
+            return null;
         }
     }
 }

@@ -2236,14 +2236,36 @@
                         </div>
 
                         <div id="rvWrapper">
-                            <div class="rv-row">
-                                <select class="form-select rv-account" name="receipt_account_id[]">
-                                    @foreach ($accounts as $acc)
-                                        <option value="{{ $acc->id }}" {{ str_contains(strtolower($acc->title), 'cash') || str_contains(strtolower($acc->title), 'easypaisa') ? 'selected' : '' }}>{{ $acc->title }}</option>
-                                    @endforeach
-                                </select>
-                                <input type="number" step="0.01" class="form-control rv-amount" name="receipt_amount[]" placeholder="0.00">
-                            </div>
+                            @php
+                                $defaultReceiptAcc = $accounts->first(function ($acc) {
+                                    $t = strtolower($acc->title ?? '');
+                                    return str_contains($t, 'cash') || str_contains($t, 'easypaisa');
+                                }) ?? $accounts->first();
+                            @endphp
+                            @if(!empty($editReceipts))
+                                @foreach($editReceipts as $idx => $rcpt)
+                                    <div class="rv-row">
+                                        <select class="form-select rv-account" name="receipt_account_id[]">
+                                            @foreach ($accounts as $acc)
+                                                <option value="{{ $acc->id }}" {{ (string) $acc->id === (string) ($rcpt['account_id'] ?? '') ? 'selected' : '' }}>{{ $acc->title }}</option>
+                                            @endforeach
+                                        </select>
+                                        <input type="number" step="0.01" class="form-control rv-amount" name="receipt_amount[]" placeholder="0.00" value="{{ number_format((float) ($rcpt['amount'] ?? 0), 2, '.', '') }}">
+                                        @if($idx > 0)
+                                            <button type="button" class="btn btn-outline-danger btn-sm btnRemRV" title="Remove">&times;</button>
+                                        @endif
+                                    </div>
+                                @endforeach
+                            @else
+                                <div class="rv-row">
+                                    <select class="form-select rv-account" name="receipt_account_id[]">
+                                        @foreach ($accounts as $acc)
+                                            <option value="{{ $acc->id }}" {{ $defaultReceiptAcc && (string) $defaultReceiptAcc->id === (string) $acc->id ? 'selected' : '' }}>{{ $acc->title }}</option>
+                                        @endforeach
+                                    </select>
+                                    <input type="number" step="0.01" class="form-control rv-amount" name="receipt_amount[]" placeholder="0.00">
+                                </div>
+                            @endif
                         </div>
 
                         <div class="mt-auto pt-3">
@@ -2251,9 +2273,16 @@
                                 <span class="change-label">
                                     <i class="fas fa-exchange-alt me-1"></i> Change Account
                                 </span>
+                                @php
+                                    $selectedChangeAccId = $editChangeAccountId ?? $sale->change_account_id ?? null;
+                                    if (!$selectedChangeAccId) {
+                                        $fallbackChangeAcc = $accounts->first(fn($acc) => str_contains(strtolower($acc->title ?? ''), 'cash')) ?? $accounts->first();
+                                        $selectedChangeAccId = $fallbackChangeAcc ? $fallbackChangeAcc->id : null;
+                                    }
+                                @endphp
                                 <select class="form-select" name="change_account_id" id="changeAccountId">
                                     @foreach ($accounts as $acc)
-                                        <option value="{{ $acc->id }}" {{ str_contains(strtolower($acc->title), 'cash') ? 'selected' : '' }}>{{ $acc->title }}</option>
+                                        <option value="{{ $acc->id }}" {{ (string) $selectedChangeAccId === (string) $acc->id ? 'selected' : '' }}>{{ $acc->title }}</option>
                                     @endforeach
                                 </select>
                             </div>
@@ -2983,6 +3012,7 @@
     <script>
         $(function() {
             var EDIT_ITEMS = @json($editItemsData);
+            var EDIT_CHANGE_ACCOUNT_ID = @json($editChangeAccountId ?? $sale->change_account_id ?? null);
             window.isEditModeLoading = true;
             window.EditPrefill = window.EditPrefill || { done: false };
 
@@ -3164,7 +3194,12 @@
 
                 $('#walkinDiscountRs').val({{ Js::from((float) ($sale->total_extradiscount ?? 0)) }} || 0);
 
+                if (EDIT_CHANGE_ACCOUNT_ID && $('#changeAccountId').length) {
+                    $('#changeAccountId').val(String(EDIT_CHANGE_ACCOUNT_ID));
+                }
+
                 window.isEditModeLoading = false;
+                if (typeof window.recomputeReceipts === 'function') window.recomputeReceipts();
                 if (typeof updateGrandTotals === 'function') updateGrandTotals();
                 if (typeof refreshPostedState === 'function') refreshPostedState();
                 if (typeof refreshPcsCtnHeader === 'function') refreshPcsCtnHeader();

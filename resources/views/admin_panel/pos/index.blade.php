@@ -2323,14 +2323,34 @@
                     );
                 });
 
-                if (editSaleData.paid_amount !== undefined) {
-                    $('.payment-row:first .receipt-amount').val(editSaleData.paid_amount).trigger('input');
-                }
-                if (editSaleData.payment_account_id) {
-                    $('.payment-row:first .payment-account').val(String(editSaleData.payment_account_id)).trigger('change');
+                if (Array.isArray(editSaleData.receipts) && editSaleData.receipts.length > 0) {
+                    $('#paymentRowsContainer .payment-row:not(:first)').remove();
+                    editSaleData.receipts.forEach(function(rcpt, idx) {
+                        let $pRow;
+                        if (idx === 0) {
+                            $pRow = $('#paymentRowsContainer .payment-row:first');
+                        } else {
+                            $pRow = $('#paymentRowTemplate .payment-row').clone();
+                            $pRow.find('select, input').prop('disabled', false);
+                            $('#paymentRowsContainer').append($pRow);
+                        }
+                        if (rcpt.account_id) {
+                            $pRow.find('.payment-account').val(String(rcpt.account_id)).trigger('change');
+                        }
+                        $pRow.find('.receipt-amount').val(parseFloat(rcpt.amount || 0).toFixed(2));
+                    });
+                } else {
+                    if (editSaleData.paid_amount !== undefined && parseFloat(editSaleData.paid_amount) > 0) {
+                        $('.payment-row:first .receipt-amount').val(parseFloat(editSaleData.paid_amount).toFixed(2));
+                    }
+                    if (editSaleData.payment_account_id) {
+                        $('.payment-row:first .payment-account').val(String(editSaleData.payment_account_id)).trigger('change');
+                    }
                 }
 
-                if (typeof updateTotals === 'function') {
+                if (typeof updateBillSummary === 'function') {
+                    updateBillSummary();
+                } else if (typeof updateTotals === 'function') {
                     updateTotals();
                 }
 

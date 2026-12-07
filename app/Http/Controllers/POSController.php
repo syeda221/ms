@@ -345,41 +345,27 @@ class POSController extends Controller
                     ];
                 }
 
-                $paymentAccountId = null;
                 $cashBankAccIds = $accounts->pluck('id')->toArray();
-                if (!empty($cashBankAccIds)) {
-                    $paymentEntry = \App\Models\JournalEntry::whereIn('account_id', $cashBankAccIds)
-                        ->where(function($q) use ($sale) {
-                            $q->where('description', 'like', '%Sale #' . $sale->invoice_no . '%')
-                              ->orWhere('description', 'like', '%Sale %' . $sale->id . '%');
-                        })
-                        ->first();
-                    if ($paymentEntry) {
-                        $paymentAccountId = $paymentEntry->account_id;
-                    }
-                }
-                if (!$paymentAccountId) {
-                    $paymentAccountId = $accounts->first()->id ?? null;
+                $transactionService = app(\App\Services\TransactionService::class);
+                $receiptData = $transactionService->getReceiptDataForSale($sale, $cashBankAccIds);
+                $receipts = $receiptData['receipts'];
+
+                // Ensure any historical/inactive account referenced in receipts is included in dropdown options
+                $referencedAccIds = collect($receipts)->pluck('account_id')
+                    ->push($receiptData['change_account_id'])
+                    ->filter()
+                    ->map(fn ($id) => (int) $id)
+                    ->unique();
+                $missingAccIds = $referencedAccIds->diff($accounts->pluck('id')->map(fn ($id) => (int) $id));
+                if ($missingAccIds->isNotEmpty()) {
+                    $extraAccs = Account::whereIn('id', $missingAccIds->all())->orderBy('title')->get();
+                    $accounts = $accounts->concat($extraAccs)->unique('id')->values();
                 }
 
-                $paidAmount = 0;
-                if (!empty($sale->paid_amount) && (float)$sale->paid_amount > 0) {
-                    $paidAmount = (float)$sale->paid_amount;
-                } elseif (!empty($sale->cash) && (float)$sale->cash > 0) {
-                    $paidAmount = (float) ($sale->cash - max(0, (float)$sale->change));
-                } else {
-                    $journalPaid = \App\Models\JournalEntry::whereIn('account_id', $cashBankAccIds)
-                        ->where(function($q) use ($sale) {
-                            $q->where('description', 'like', '%' . $sale->invoice_no . '%')
-                              ->orWhere('description', 'like', '%Sale %' . $sale->id . '%');
-                        })
-                        ->sum('debit');
-                    if ($journalPaid > 0) {
-                        $paidAmount = (float) $journalPaid;
-                    } else if ($sale->total_net > 0 && ($sale->sale_status === 'posted' || $sale->sale_status === null)) {
-                        $paidAmount = (float) $sale->total_net;
-                    }
-                }
+                $paymentAccountId = !empty($receipts)
+                    ? $receipts[0]['account_id']
+                    : ($accounts->first()->id ?? null);
+                $paidAmount = round((float) collect($receipts)->sum('amount'), 2);
 
                 $editSaleData = [
                     'id' => $sale->id,
@@ -390,6 +376,8 @@ class POSController extends Controller
                     'extra_cost' => (float) $sale->extra_cost,
                     'paid_amount' => $paidAmount,
                     'payment_account_id' => $paymentAccountId,
+                    'receipts' => $receipts,
+                    'change_account_id' => $receiptData['change_account_id'],
                     'items' => $items
                 ];
             }
