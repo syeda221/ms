@@ -568,7 +568,11 @@
 
             @if(!$isWalkin)
             @php
-                $finalBalance = $previousBalance + $sale->total_net - $sale->cash;
+                $netPaid = (float) ($sale->paid_amount ?? 0);
+                if ($netPaid <= 0 && ((float) ($sale->cash ?? 0) > 0 || (float) ($sale->card ?? 0) > 0)) {
+                    $netPaid = max(0, ((float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0)) - max(0, (float) ($sale->change ?? 0)));
+                }
+                $finalBalance = $previousBalance + $finalPayable - $netPaid;
             @endphp
             <div class="tot-row closing-bal">
                 <span>CLOSING BALANCE:</span>
