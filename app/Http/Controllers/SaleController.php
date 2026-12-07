@@ -1450,20 +1450,44 @@ class SaleController extends Controller
             $sale->total_net = max(0, $net);
             $sale->total_items = $total_items;
 
-            $sale->cash = $request->cash ?? 0;
-            $sale->change = ($sale->cash - $sale->total_net);
-            $sale->change_account_id = $request->input('change_account_id') ?: null;
+            $sale->cash = (float) ($request->cash ?? 0);
+            $totalReceived = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
 
-            $initialPaid = min($sale->total_net, (float)($sale->cash ?? 0) + (float)($sale->card ?? 0));
+            if ($isWalkin) {
+                $sale->change = $totalReceived - $sale->total_net;
+                $sale->change_account_id = ($sale->change > 0) ? ($request->input('change_account_id') ?: null) : null;
+                $netSettled = $totalReceived - max(0.0, (float) $sale->change);
+
+                if ($sale->change < -0.05) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'cash' => 'Walk-in customers must pay 100% upfront. Balance cannot be unpaid.'
+                    ]);
+                }
+            } else {
+                $prevBalBeforeSale = $sale->customer_id
+                    ? (float) app(\App\Services\BalanceService::class)->getCustomerBalance($sale->customer_id)
+                    : 0.0;
+                $excess = max(0.0, $totalReceived - $sale->total_net);
+                $shouldReturnChange = false;
+
+                if ($excess > 0) {
+                    if ($request->has('return_change_present')) {
+                        $shouldReturnChange = $request->boolean('return_change');
+                    } else {
+                        $shouldReturnChange = $request->boolean('return_change') || ($prevBalBeforeSale <= 0.009);
+                    }
+                }
+
+                $actualChange = $shouldReturnChange ? $excess : 0.0;
+                $sale->change = $actualChange;
+                $sale->change_account_id = ($actualChange > 0) ? ($request->input('change_account_id') ?: null) : null;
+                $netSettled = max(0.0, $totalReceived - $actualChange);
+            }
+
+            $initialPaid = min($sale->total_net, $netSettled);
             $sale->paid_amount = $initialPaid;
             $sale->due_amount = max(0, $sale->total_net - $initialPaid);
             $sale->payment_status = $sale->due_amount <= 0 ? 'paid' : ($initialPaid > 0 ? 'partial' : 'unpaid');
-
-            if ($isWalkin && $sale->change < -0.05) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'cash' => 'Walk-in customers must pay 100% upfront. Balance cannot be unpaid.'
-                ]);
-            }
 
             $sale->save();
 

@@ -1377,12 +1377,13 @@
                             $changeAmt = max(0, (float)($sale->change ?? 0));
                             // Actual cash/card received from customer
                             $receivedAmt = (float)($sale->cash ?? 0) + (float)($sale->card ?? 0);
-                            if ($receivedAmt <= 0) {
+                            if ($receivedAmt <= 0 && $paidAmt > 0) {
                                 $receivedAmt = $paidAmt + $changeAmt;
                             }
+                            $netApplied = $receivedAmt > 0 ? max(0, $receivedAmt - $changeAmt) : $paidAmt;
                             $dueAmt = (float)($sale->due_amount ?? max(0, $finalPayable - $paidAmt));
                             $prevBal = (float)($previousBalance ?? 0);
-                            $closingBalance = $prevBal + $finalPayable - $paidAmt;
+                            $closingBalance = $prevBal + $finalPayable - $netApplied;
                         @endphp
 
                         <tr style="border-top: 2.5px solid #1e293b;">
@@ -2215,10 +2216,25 @@
 
             </div>
 
+            @php
+                $thermalChange = max(0, (float) ($sale->change ?? 0));
+                $thermalReceived = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
+                if ($thermalReceived <= 0 && (float) ($sale->paid_amount ?? 0) > 0) {
+                    $thermalReceived = (float) $sale->paid_amount + $thermalChange;
+                }
+                $thermalNetApplied = $thermalReceived > 0 ? max(0, $thermalReceived - $thermalChange) : (float) ($sale->paid_amount ?? 0);
+                $thermalTotalDue = ($previousBalance ?? 0) + $finalPayable - $thermalNetApplied;
+            @endphp
             <div class="tot-row" style="margin-top: 4px; border-top: 1px dashed #000; padding-top: 3px;">
                 <span>RECEIVED:</span>
-                <span>Rs. {{ number_format($sale->paid_amount ?? 0, 0) }}</span>
+                <span>Rs. {{ number_format($thermalReceived, 0) }}</span>
             </div>
+            @if($thermalChange > 0)
+            <div class="tot-row">
+                <span>CHANGE RETURNED:</span>
+                <span>Rs. {{ number_format($thermalChange, 0) }}</span>
+            </div>
+            @endif
             @if(isset($previousBalance) && abs($previousBalance) > 0)
             <div class="tot-row">
                 <span>PREV BALANCE:</span>
@@ -2230,9 +2246,6 @@
                 <span>Rs. {{ number_format($sale->due_amount ?? 0, 0) }}</span>
             </div>
             @if(isset($previousBalance) && abs($previousBalance) > 0)
-            @php
-                $thermalTotalDue = ($previousBalance ?? 0) + ($sale->due_amount ?? 0);
-            @endphp
             <div class="tot-row" style="font-weight: 800; border-top: 1px dashed #000; padding-top: 2px;">
                 <span>TOTAL DUE:</span>
                 <span>Rs. {{ number_format($thermalTotalDue, 0) }}</span>

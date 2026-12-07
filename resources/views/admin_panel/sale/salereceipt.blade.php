@@ -548,6 +548,16 @@
         </div>
 
         <!-- Ledger -->
+        @php
+            $actualChange = max(0, (float) ($sale->change ?? 0));
+            $receivedAmt = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
+            $paidAmt = (float) ($sale->paid_amount ?? 0);
+            if ($receivedAmt <= 0 && $paidAmt > 0) {
+                $receivedAmt = $paidAmt + $actualChange;
+            }
+            $netPaid = $receivedAmt > 0 ? max(0, $receivedAmt - $actualChange) : $paidAmt;
+            $finalBalance = $previousBalance + $finalPayable - $netPaid;
+        @endphp
         <div class="balance-section">
             @if(!$isWalkin)
             <div class="tot-row">
@@ -557,23 +567,16 @@
             @endif
             <div class="tot-row">
                 <span>Paid Amount:</span>
-                <span>{{ number_format($sale->cash, 0) }}</span>
+                <span>{{ number_format($receivedAmt, 0) }}</span>
             </div>
-            @if($sale->change > 0)
+            @if($actualChange > 0)
             <div class="tot-row">
                 <span>Change{{ $sale->change_account ? ' ('.$sale->change_account->title.')' : '' }}:</span>
-                <span>{{ number_format($sale->change, 0) }}</span>
+                <span>{{ number_format($actualChange, 0) }}</span>
             </div>
             @endif
 
             @if(!$isWalkin)
-            @php
-                $netPaid = (float) ($sale->paid_amount ?? 0);
-                if ($netPaid <= 0 && ((float) ($sale->cash ?? 0) > 0 || (float) ($sale->card ?? 0) > 0)) {
-                    $netPaid = max(0, ((float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0)) - max(0, (float) ($sale->change ?? 0)));
-                }
-                $finalBalance = $previousBalance + $finalPayable - $netPaid;
-            @endphp
             <div class="tot-row closing-bal">
                 <span>CLOSING BALANCE:</span>
                 <span>{{ number_format(abs($finalBalance), 0) }} {{ $finalBalance >= 0 ? 'Dr' : 'Cr' }}</span>

@@ -1851,6 +1851,7 @@
             <input type="hidden" id="booking_id" name="booking_id" value="{{ $sale->id }}">
             <input type="hidden" id="action" name="action" value="sale">
             <input type="hidden" name="cash" value="{{ number_format($sale->cash ?? 0, 2, '.', '') }}">
+            <input type="hidden" name="return_change_present" value="1">
             <input type="hidden" id="totalBalance" value="{{ number_format($sale->total_net ?? 0, 2, '.', '') }}">
             <input type="hidden" name="total_extra_cost" id="discountAmount" value="{{ number_format($sale->total_extradiscount ?? 0, 2, '.', '') }}">
 
@@ -2269,6 +2270,13 @@
                         </div>
 
                         <div class="mt-auto pt-3">
+                            <div class="change-row" id="returnChangeRow" style="display:none;">
+                                <label class="change-label mb-0" for="returnChangeToggle" style="cursor:pointer;">
+                                    <input class="form-check-input me-1" type="checkbox" name="return_change" id="returnChangeToggle" value="1" {{ (float) ($sale->change ?? 0) > 0 ? 'checked' : '' }}>
+                                    Return Excess as Change
+                                </label>
+                                <span class="small text-muted" id="excessHandlingHint">Excess adjusted in Prev. Balance</span>
+                            </div>
                             <div class="change-row" id="changeAccountRow" style="display:none;">
                                 <span class="change-label">
                                     <i class="fas fa-exchange-alt me-1"></i> Change Account
@@ -3013,6 +3021,8 @@
         $(function() {
             var EDIT_ITEMS = @json($editItemsData);
             var EDIT_CHANGE_ACCOUNT_ID = @json($editChangeAccountId ?? $sale->change_account_id ?? null);
+            var EDIT_HAD_CHANGE = {{ (float) ($sale->change ?? 0) > 0 ? 'true' : 'false' }};
+            window.returnChangeUserTouched = true;
             window.isEditModeLoading = true;
             window.EditPrefill = window.EditPrefill || { done: false };
 
@@ -3196,6 +3206,10 @@
 
                 if (EDIT_CHANGE_ACCOUNT_ID && $('#changeAccountId').length) {
                     $('#changeAccountId').val(String(EDIT_CHANGE_ACCOUNT_ID));
+                }
+                if ($('#returnChangeToggle').length) {
+                    $('#returnChangeToggle').prop('checked', EDIT_HAD_CHANGE);
+                    window.returnChangeUserTouched = true;
                 }
 
                 window.isEditModeLoading = false;

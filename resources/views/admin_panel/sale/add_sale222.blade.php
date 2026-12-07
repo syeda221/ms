@@ -1835,6 +1835,7 @@
             <input type="hidden" id="booking_id" name="booking_id" value="">
             <input type="hidden" id="action" name="action" value="sale">
             <input type="hidden" name="cash" value="0">
+            <input type="hidden" name="return_change_present" value="1">
             <input type="hidden" id="totalBalance" value="0">
             <input type="hidden" name="total_extra_cost" id="discountAmount" value="0">
 
@@ -2229,6 +2230,13 @@
                         </div>
 
                         <div class="mt-auto pt-3">
+                            <div class="change-row" id="returnChangeRow" style="display:none;">
+                                <label class="change-label mb-0" for="returnChangeToggle" style="cursor:pointer;">
+                                    <input class="form-check-input me-1" type="checkbox" name="return_change" id="returnChangeToggle" value="1">
+                                    Return Excess as Change
+                                </label>
+                                <span class="small text-muted" id="excessHandlingHint">Excess adjusted in Prev. Balance</span>
+                            </div>
                             <div class="change-row" id="changeAccountRow" style="display:none;">
                                 <span class="change-label">
                                     <i class="fas fa-exchange-alt me-1"></i> Change Account

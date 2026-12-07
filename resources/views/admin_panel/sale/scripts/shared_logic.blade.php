@@ -537,7 +537,30 @@
 
         const prev = toNum($('#previousBalance').val());
         const receipts = toNum($('#receiptsTotal').text());
-        const payable = Math.max(0, currentInvoiceTotal + prev - receipts);
+        const rawExcess = receipts - currentInvoiceTotal;
+
+        if ($('#returnChangeToggle').length) {
+            if (isWalkin) {
+                $('#returnChangeToggle').prop('checked', true);
+                $('#returnChangeRow').hide();
+            } else if (rawExcess > 0) {
+                $('#returnChangeRow').css('display', 'flex');
+                if (!window.returnChangeUserTouched) {
+                    $('#returnChangeToggle').prop('checked', prev <= 0);
+                }
+            } else {
+                $('#returnChangeRow').hide();
+            }
+        }
+
+        const isReturnChange = isWalkin || ($('#returnChangeToggle').length ? $('#returnChangeToggle').is(':checked') : (prev <= 0));
+        const actualChange = (rawExcess > 0 && isReturnChange) ? rawExcess : 0;
+        const appliedToBalance = Math.max(0, receipts - actualChange);
+        const payable = Math.max(0, currentInvoiceTotal + prev - appliedToBalance);
+
+        if ($('#excessHandlingHint').length) {
+            $('#excessHandlingHint').text(isReturnChange ? 'Excess returned as Cash/Bank Change' : 'Excess applied to Prev. Balance');
+        }
 
         $('#tQty').text(tQty.toFixed(0));
         $('#tGross').text(tGross.toFixed(2));
@@ -555,13 +578,12 @@
         // Display current bill total after all discounts
         $('#tCurrentBill').text(currentInvoiceTotal.toFixed(2));
 
-        const walkinPaid = receipts;
-        const change = walkinPaid - currentInvoiceTotal;
+        const change = actualChange > 0 ? actualChange : (isWalkin ? rawExcess : 0);
         const changeStr = change.toFixed(2);
         $('#walkinChange').text(changeStr);
         $('#bottomChangeVal').text(changeStr);
-        $('#backendChange').val(change > 0 ? change.toFixed(2) : 0);
-        if (change > 0) {
+        $('#backendChange').val(actualChange > 0 ? actualChange.toFixed(2) : 0);
+        if (actualChange > 0) {
             $('#walkinChange, #bottomChangeVal').removeClass('text-warning text-danger').addClass('text-success');
             $('#changeAccountRow, #bottomChangeAccountWrapper, #editChangeAccountContainer').show().css('display', 'flex');
         } else if (change === 0) {
@@ -617,11 +639,11 @@
         // 3. Current Bill
         $('#cc_current_bill').text('Rs ' + currentInvoiceTotal.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2}));
 
-        // 4. Paid Now
-        $('#cc_paid_now').text('Rs ' + receipts.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2}));
+        // 4. Paid Now (net applied to customer balance / invoice)
+        $('#cc_paid_now').text('Rs ' + appliedToBalance.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2}));
 
         // 5. Closing Balance
-        const actualClosingBal = currentInvoiceTotal + prev - receipts;
+        const actualClosingBal = currentInvoiceTotal + prev - appliedToBalance;
         const closingAbs = Math.abs(actualClosingBal);
         const closingSuffix = actualClosingBal >= 0 ? 'Dr' : 'Cr';
         $('#cc_closing_bal_val').text('Rs ' + closingAbs.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2}));
@@ -1616,6 +1638,15 @@
         });
 
         // Receipts Logic
+        $(document).on('change', '#returnChangeToggle', function() {
+            window.returnChangeUserTouched = true;
+            updateGrandTotals();
+        });
+        $(document).on('select2:select select2:clear', '#customerSelect', function() {
+            if (!window.isEditModeLoading) {
+                window.returnChangeUserTouched = false;
+            }
+        });
         $(document).on('input', '.rv-amount', function() {
             if (typeof window.recomputeReceipts === 'function') window.recomputeReceipts();
         });
