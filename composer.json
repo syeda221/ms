@@ -8,6 +8,7 @@
         "php": "^8.1",
         "barryvdh/laravel-dompdf": "^3.1",
         "fsuuaas/zkteco": "^1.0",
+        "google/apiclient": "^2.20",
         "guzzlehttp/guzzle": "^7.10",
         "laravel/breeze": "^1.29",
         "laravel/framework": "^10.0",

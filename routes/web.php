@@ -566,6 +566,18 @@ Route::middleware('auth')->group(function () {
     Route::get('/settings/return-approvers', [App\Http\Controllers\SettingsController::class, 'returnApprovers'])->middleware('permission:settings.view|settings.read')->name('settings.return-approvers');
     Route::post('/settings/return-approvers/update', [App\Http\Controllers\SettingsController::class, 'updateReturnApprovers'])->middleware('permission:settings.edit|settings.update')->name('settings.return-approvers.update');
 
+    // Google Drive Cloud Backup & Offline Restore
+    Route::get('/settings/cloud-backup', [App\Http\Controllers\CloudBackupController::class, 'index'])->name('settings.cloud_backup.index');
+    Route::get('/settings/google-drive/connect', [App\Http\Controllers\CloudBackupController::class, 'redirectToGoogle'])->name('settings.cloud_backup.connect');
+    Route::get('/settings/google-drive/callback', [App\Http\Controllers\CloudBackupController::class, 'handleCallback'])->name('settings.cloud_backup.callback');
+    Route::post('/settings/google-drive/disconnect', [App\Http\Controllers\CloudBackupController::class, 'disconnect'])->name('settings.cloud_backup.disconnect');
+    Route::post('/settings/cloud-backup/settings', [App\Http\Controllers\CloudBackupController::class, 'updateSettings'])->name('settings.cloud_backup.settings');
+    Route::post('/settings/cloud-backup/run', [App\Http\Controllers\CloudBackupController::class, 'backupNow'])->name('settings.cloud_backup.run');
+    Route::post('/settings/cloud-backup/sync', [App\Http\Controllers\CloudBackupController::class, 'syncPending'])->name('settings.cloud_backup.sync');
+    Route::get('/settings/cloud-backup/download/{id}', [App\Http\Controllers\CloudBackupController::class, 'downloadLocal'])->name('settings.cloud_backup.download');
+    Route::post('/settings/cloud-backup/restore-local/{id}', [App\Http\Controllers\CloudBackupController::class, 'restoreLocal'])->name('settings.cloud_backup.restore_local');
+    Route::post('/settings/cloud-backup/restore-drive', [App\Http\Controllers\CloudBackupController::class, 'restoreDrive'])->name('settings.cloud_backup.restore_drive');
+
     Route::get('/notifications', [App\Http\Controllers\SystemNotificationController::class, 'index'])->name('notifications.index');
     Route::get('/notifications/count', [App\Http\Controllers\SettingsController::class, 'notificationCount'])->name('notifications.count');
     Route::post('/notifications/{id}/read', [App\Http\Controllers\SettingsController::class, 'markAsRead'])->name('notifications.read');

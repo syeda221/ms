@@ -30,6 +30,12 @@ class Kernel extends ConsoleKernel
 
         // Check for overdue sales invoices daily at 8 AM
         $schedule->command('sales:check-overdue')->dailyAt('08:00');
+
+        // Upload any pending offline/local backups to Google Drive every 15 minutes
+        $schedule->command('backup:sync-pending')->everyFifteenMinutes()->withoutOverlapping();
+
+        // Automated daily full database backup to Google Drive at 11:30 PM
+        $schedule->command('backup:run --drive --type=scheduled')->dailyAt('23:30')->withoutOverlapping();
     }
 
     /**
