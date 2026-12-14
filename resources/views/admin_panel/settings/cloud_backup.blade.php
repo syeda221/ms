@@ -57,9 +57,12 @@
                         </div>
                     @else
                         <p class="text-muted">No Google account connected yet. Only the <code>ERP Backups/</code> folder created by this software is accessed — your personal emails and files stay completely private.</p>
-                        <a href="{{ route('settings.cloud_backup.connect') }}" class="btn btn-primary {{ !$driveConfigured ? 'disabled' : '' }}">
-                            <i class="fab fa-google me-1"></i> Connect Google Drive
-                        </a>
+                        <form action="{{ route('settings.cloud_backup.connect') }}" method="GET" class="d-flex gap-2 flex-wrap align-items-center">
+                            <input type="email" name="email" class="form-control form-control-sm" style="max-width: 260px;" placeholder="Enter Gmail (optional, e.g. shop@gmail.com)">
+                            <button type="submit" class="btn btn-primary btn-sm {{ !$driveConfigured ? 'disabled' : '' }}">
+                                <i class="fab fa-google me-1"></i> Connect Google Drive
+                            </button>
+                        </form>
                     @endif
 
                     <hr>

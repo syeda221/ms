@@ -37,9 +37,14 @@ class GoogleDriveBackupService
         return $client;
     }
 
-    public function getAuthUrl(): string
+    public function getAuthUrl(?string $loginHint = null): string
     {
-        return $this->makeClient()->createAuthUrl();
+        $client = $this->makeClient();
+        if (! empty($loginHint)) {
+            $client->setLoginHint($loginHint);
+        }
+
+        return $client->createAuthUrl();
     }
 
     public function handleCallback(string $code, ?int $userId = null): CloudBackupConnection

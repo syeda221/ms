@@ -56,7 +56,7 @@ class CloudBackupController extends Controller
         ));
     }
 
-    public function redirectToGoogle()
+    public function redirectToGoogle(Request $request)
     {
         $this->authorizeManage();
 
@@ -65,7 +65,9 @@ class CloudBackupController extends Controller
                 ->with('error', 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured in .env yet.');
         }
 
-        return redirect()->away($this->driveService->getAuthUrl());
+        $loginHint = trim((string) $request->query('email', ''));
+
+        return redirect()->away($this->driveService->getAuthUrl($loginHint !== '' ? $loginHint : null));
     }
 
     public function handleCallback(Request $request)

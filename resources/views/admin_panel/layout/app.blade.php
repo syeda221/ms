@@ -1295,6 +1295,9 @@
                                         @can('website-settings.view')
                                             <li><a href="{{ route('website_settings.index') }}"><i class="fa-solid fa-cogs"></i> Website Settings</a></li>
                                         @endcan
+                                        @canany(['settings.view', 'settings.read'])
+                                            <li><a href="{{ route('settings.cloud_backup.index') }}"><i class="fab fa-google-drive"></i> Google Drive Backup</a></li>
+                                        @endcanany
                                         @canany(['web_products.view', 'web_products.read'])
                                             <li><a href="{{ route('web_products.index') }}"><i class="fa-solid fa-box"></i> Web Products</a></li>
                                         @endcan
