@@ -733,6 +733,9 @@
                                     <a class="dropdown-item d-flex align-items-center text-dark font-weight-bold py-2 mb-1" href="{{ route('settings.index') }}" style="border-radius: 8px;">
                                         <i class="fas fa-cog text-secondary mr-2"></i> Settings
                                     </a>
+                                    <a class="dropdown-item d-flex align-items-center text-dark font-weight-bold py-2 mb-1" href="{{ route('settings.cloud_backup.index') }}" style="border-radius: 8px;">
+                                        <i class="fab fa-google-drive text-primary mr-2"></i> Google Drive Backup
+                                    </a>
                                 @endcanany
                                 <form method="POST" action="{{ route('logout') }}" class="m-0">
                                     @csrf
@@ -1295,9 +1298,6 @@
                                         @can('website-settings.view')
                                             <li><a href="{{ route('website_settings.index') }}"><i class="fa-solid fa-cogs"></i> Website Settings</a></li>
                                         @endcan
-                                        @canany(['settings.view', 'settings.read'])
-                                            <li><a href="{{ route('settings.cloud_backup.index') }}"><i class="fab fa-google-drive"></i> Google Drive Backup</a></li>
-                                        @endcanany
                                         @canany(['web_products.view', 'web_products.read'])
                                             <li><a href="{{ route('web_products.index') }}"><i class="fa-solid fa-box"></i> Web Products</a></li>
                                         @endcan
