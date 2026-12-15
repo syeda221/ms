@@ -61,25 +61,25 @@
         display: inline-block;
     }
     .cb-body {
-        padding: 28px 32px;
+        padding: 36px 40px;
     }
     .cb-step-list {
         list-style: none;
         padding: 0;
-        margin: 0 0 22px 0;
+        margin: 0 0 28px 0;
     }
     .cb-step-list li {
         display: flex;
         align-items: flex-start;
-        gap: 12px;
-        margin-bottom: 13px;
-        color: #475569;
+        margin-bottom: 18px;
+        color: #64748b;
         font-size: 14.5px;
-        line-height: 1.5;
+        font-weight: 400;
+        line-height: 1.7;
     }
     .cb-step-num {
-        width: 24px;
-        height: 24px;
+        width: 26px;
+        height: 26px;
         border-radius: 50%;
         background: #1d4ed8;
         color: #ffffff;
@@ -89,7 +89,8 @@
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        margin-top: 1px;
+        margin-top: 2px;
+        margin-right: 14px;
     }
     .cb-safe-note {
         background: #f8fafc;
