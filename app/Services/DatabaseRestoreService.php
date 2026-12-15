@@ -23,7 +23,7 @@ class DatabaseRestoreService
      */
     public function restoreFromZip(string $zipPath, ?string $pin = null): array
     {
-        @set_time_limit(300);
+        @set_time_limit(0);
 
         if (! file_exists($zipPath)) {
             throw new \RuntimeException("Backup file not found: {$zipPath}");
@@ -145,6 +145,9 @@ class DatabaseRestoreService
         $mysqlBin = $this->findMysqlBinary();
 
         if (($cfg['driver'] ?? '') === 'mysql' && $mysqlBin !== null) {
+            // Release active PHP DB connection so mysql CLI never waits on metadata locks
+            DB::disconnect($connName);
+
             $host = escapeshellarg((string) ($cfg['host'] ?? '127.0.0.1'));
             $port = (int) ($cfg['port'] ?? 3306);
             $user = escapeshellarg((string) ($cfg['username'] ?? 'root'));
@@ -153,7 +156,7 @@ class DatabaseRestoreService
             $passArg = $pass !== '' ? ('--password=' . escapeshellarg($pass)) : '';
 
             $cmd = sprintf(
-                '%s --host=%s --port=%d --user=%s %s %s < %s 2>&1',
+                '%s --host=%s --port=%d --user=%s %s %s --init-command="SET autocommit=0;SET unique_checks=0;SET foreign_key_checks=0;" < %s 2>&1',
                 escapeshellarg($mysqlBin),
                 $host,
                 $port,
@@ -163,6 +166,7 @@ class DatabaseRestoreService
                 escapeshellarg($sqlPath)
             );
             exec($cmd, $out, $code);
+            DB::reconnect($connName);
             if ($code === 0) {
                 return;
             }
