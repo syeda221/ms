@@ -134,6 +134,7 @@ class CloudBackupController extends Controller
     public function backupNow(Request $request)
     {
         $this->authorizeManage();
+        @set_time_limit(300);
 
         $connection = CloudBackupConnection::where('provider', 'google_drive')->where('is_active', true)->first();
         $includeUploads = (bool) ($request->boolean('include_uploads') || ($connection?->include_uploads ?? false));

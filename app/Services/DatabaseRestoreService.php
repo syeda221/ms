@@ -23,6 +23,8 @@ class DatabaseRestoreService
      */
     public function restoreFromZip(string $zipPath, ?string $pin = null): array
     {
+        @set_time_limit(300);
+
         if (! file_exists($zipPath)) {
             throw new \RuntimeException("Backup file not found: {$zipPath}");
         }
