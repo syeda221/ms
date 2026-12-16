@@ -127,15 +127,10 @@ class TransactionService
             // 6. Create via VoucherService
             $voucher = $this->voucherService->createVoucher($voucherData, $lines, auth()->id());
 
-            // 7. SYNC TO LEGACY CUSTOMER LEDGER (Critical for "Customer Balance" view)
+            // 7. SYNC TO LEGACY CUSTOMER LEDGER (Anchored to authoritative AR Journal Balance)
             if ($sale->customer_id) {
-                $lastEntry = \App\Models\CustomerLedger::where('customer_id', $sale->customer_id)
-                    ->lockForUpdate()
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $prevBal = $lastEntry ? $lastEntry->closing_balance : 0;
-                $newBal = $prevBal - $netPaid;
+                $newBal = $balanceService->getCustomerBalance($sale->customer_id);
+                $prevBal = $newBal + $netPaid;
 
                 \Log::info("Legacy Ledger (Receipt): Customer #{$sale->customer_id}. Prev: {$prevBal} - Paid: {$netPaid} = New: {$newBal}");
 
@@ -484,15 +479,9 @@ class TransactionService
             if ($return->customer_id) {
                 $creditToCustomer = (float)$return->net_amount - (float)($return->paid ?? 0);
                 if ($creditToCustomer > 0) {
-                    $lastEntry = \App\Models\CustomerLedger::where('customer_id', $return->customer_id)
-                        ->lockForUpdate()
-                        ->orderBy('id', 'desc')
-                        ->first();
-
-                    $prevBal = $lastEntry ? (float)$lastEntry->closing_balance : (float)(
-                        \App\Models\Customer::find($return->customer_id)->opening_balance ?? 0
-                    );
-                    $newBal = $prevBal - $creditToCustomer;
+                    $balanceService = app(\App\Services\BalanceService::class);
+                    $newBal = $balanceService->getCustomerBalance($return->customer_id);
+                    $prevBal = $newBal + $creditToCustomer;
 
                     $saleRef = $return->sale ? " for Invoice #{$return->sale->invoice_no}" : "";
                     \App\Models\CustomerLedger::create([
