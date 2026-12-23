@@ -292,7 +292,12 @@
 
         <!-- Summary -->
         @php
-            $balanceAfter = $previousBalance - $voucher->total_amount;
+            $isCustomerPay = in_array($voucher->type, ['customer', 'walkin']);
+            if (!isset($balanceAfter)) {
+                $balanceAfter = $isCustomerPay
+                    ? ($previousBalance + $voucher->total_amount)
+                    : ($previousBalance - $voucher->total_amount);
+            }
         @endphp
         <table class="summary-table">
             <tr>
@@ -300,7 +305,7 @@
                 <td class="text-end">{{ number_format(abs($previousBalance), 2) }} {{ $previousBalance >= 0 ? 'Dr' : 'Cr' }}</td>
             </tr>
             <tr class="total-row">
-                <td>Amount Paid (−)</td>
+                <td>Amount Paid ({{ $isCustomerPay ? '+' : '−' }})</td>
                 <td class="text-end">{{ number_format($voucher->total_amount, 2) }}</td>
             </tr>
             <tr class="balance-row">

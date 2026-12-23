@@ -971,9 +971,9 @@ class VoucherController extends Controller
                         }
 
                     } elseif ($type === 'customer' || $type === 'walkin') {
-                        $ledger = CustomerLedger::where('customer_id', $partyId)->latest('id')->first();
-                        $bal = $ledger ? (float) $ledger->closing_balance : (float) (\App\Models\Customer::find($partyId)->opening_balance ?? 0);
-                        $newBal = $bal + $rowAmount; // ✅ PLUS: paying customer increases customer balance
+                        $balanceService = app(\App\Services\BalanceService::class);
+                        $newBal = $balanceService->getCustomerBalance((int) $partyId);
+                        $bal = $newBal - $rowAmount; // ✅ PLUS: paying customer increases customer AR balance
                         CustomerLedger::create([
                             'customer_id'      => $partyId,
                             'admin_or_user_id' => auth()->id() ?? 1,
@@ -1148,45 +1148,30 @@ class VoucherController extends Controller
                 $balanceAfter = app(\App\Services\BalanceService::class)->getVendorBalance((int) $vPartyId);
                 $previousBalance = $balanceAfter + (float) $voucher->total_amount;
             } elseif (in_array($vType, ['customer', 'walkin'])) {
-                $party = DB::table('customers')->where('id', $voucher->party_id)->first();
-                $cleanPvid = preg_replace('/[^0-9]/', '', (string)$voucher->pvid);
-                $ledger = DB::table('customer_ledgers')
-                    ->where('customer_id', $voucher->party_id)
-                    ->where(function($q) use ($voucher, $cleanPvid) {
-                        $q->where('description', 'like', "%{$voucher->pvid}%");
-                        if ($cleanPvid) {
-                            $q->orWhere('description', 'like', "%PVID-{$cleanPvid}%")
-                              ->orWhere('description', 'like', "%PVID-0{$cleanPvid}%");
-                        }
-                    })
+                $party = DB::table('customers')->where('id', $vPartyId)->first();
+                $balanceAfter = app(\App\Services\BalanceService::class)->getCustomerBalance((int) $vPartyId);
+                $previousBalance = $balanceAfter - (float) $voucher->total_amount;
+            }
+
+            // Fallback: resolve party from V2 VoucherMaster if legacy JSON was missing/corrupt
+            if (! $party && ! empty($voucher->pvid)) {
+                $vmMatch = \App\Models\VoucherMaster::with('party')
+                    ->where('voucher_type', 'payment')
+                    ->where('remarks', 'like', "%(Ref: {$voucher->pvid})%")
                     ->orderByDesc('id')
                     ->first();
-
-                if ($ledger) {
-                    $previousBalance = (float) $ledger->previous_balance;
-                    $balanceAfter    = (float) $ledger->closing_balance;
-                } else {
-                    $priorLedger = DB::table('customer_ledgers')
-                        ->where('customer_id', $voucher->party_id)
-                        ->where(function($q) use ($voucher, $cleanPvid) {
-                            $q->where('description', 'not like', "%{$voucher->pvid}%");
-                            if ($cleanPvid) {
-                                $q->where('description', 'not like', "%PVID-{$cleanPvid}%")
-                                  ->where('description', 'not like', "%PVID-0{$cleanPvid}%");
-                            }
-                        })
-                        ->where('created_at', '<=', $voucher->created_at)
-                        ->orderByDesc('id')
-                        ->first();
-                    $previousBalance = $priorLedger ? (float) $priorLedger->closing_balance : (float) ($party->opening_balance ?? 0.0);
-                    $balanceAfter    = $previousBalance - (float) $voucher->total_amount;
+                if ($vmMatch && $vmMatch->party) {
+                    $party = $vmMatch->party;
+                    if ($party instanceof \App\Models\Customer) {
+                        $voucher->type = ($party->customer_type === 'Walking Customer') ? 'walkin' : 'customer';
+                        $balanceAfter = app(\App\Services\BalanceService::class)->getCustomerBalance((int) $party->id);
+                        $previousBalance = $balanceAfter - (float) $voucher->total_amount;
+                    } elseif ($party instanceof \App\Models\Vendor) {
+                        $voucher->type = 'vendor';
+                        $balanceAfter = app(\App\Services\BalanceService::class)->getVendorBalance((int) $party->id);
+                        $previousBalance = $balanceAfter + (float) $voucher->total_amount;
+                    }
                 }
-            } elseif ($voucher->type === 'walkin') {
-                $party = DB::table('customers')
-                    ->where('id', $voucher->party_id)
-                    ->where('customer_type', 'Walking Customer')
-                    ->first();
-                $balanceAfter = $previousBalance - (float) $voucher->total_amount;
             }
 
             $allocations = \App\Models\PaymentAllocation::with(['purchase'])
