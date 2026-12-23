@@ -475,7 +475,8 @@ class VoucherController extends Controller
         $normalizedEntryDate = $this->normalizeVoucherDate($request->entry_date ?: $normalizedReceiptDate);
         $request->merge([
             'receipt_date' => $normalizedReceiptDate,
-            'entry_date' => $normalizedEntryDate
+            'entry_date' => $normalizedEntryDate,
+            'row_account_id' => $request->filled('row_account_id') ? $request->row_account_id : ($request->filled('header_account_id') ? [$request->header_account_id] : null),
         ]);
 
         $request->validate([
@@ -737,7 +738,8 @@ class VoucherController extends Controller
         $normalizedEntryDate = $this->normalizeVoucherDate($request->entry_date ?: $normalizedReceiptDate);
         $request->merge([
             'receipt_date' => $normalizedReceiptDate,
-            'entry_date' => $normalizedEntryDate
+            'entry_date' => $normalizedEntryDate,
+            'row_account_id' => $request->filled('row_account_id') ? $request->row_account_id : ($request->filled('header_account_id') ? [$request->header_account_id] : null),
         ]);
 
         $request->validate([
