@@ -1090,17 +1090,19 @@ class VoucherController extends Controller
         if ($legacyPay) {
             $voucher = $legacyPay;
 
-            // Decode JSON arrays
-            $narrations   = json_decode($voucher->narration_id, true) ?? [];
-            $references   = json_decode($voucher->reference_no, true) ?? [];
-            $accountHeads = json_decode($voucher->row_account_head, true) ?? [];
-            $accounts     = json_decode($voucher->row_account_id, true) ?? [];
-            $amounts      = json_decode($voucher->amount, true) ?? [];
+            // Decode JSON arrays (wrap scalars safely)
+            $narrations   = \Illuminate\Support\Arr::wrap(json_decode((string) $voucher->narration_id, true) ?? []);
+            $references   = \Illuminate\Support\Arr::wrap(json_decode((string) $voucher->reference_no, true) ?? []);
+            $accountHeads = \Illuminate\Support\Arr::wrap(json_decode((string) $voucher->row_account_head, true) ?? []);
+            $accounts     = \Illuminate\Support\Arr::wrap(json_decode((string) $voucher->row_account_id, true) ?? []);
+            $amounts      = \Illuminate\Support\Arr::wrap(json_decode((string) $voucher->amount, true) ?? []);
 
-            // 🧾 Build detailed rows
+            // 🧾 Build detailed rows (iterate over accounts so rows always show even if narrations are empty)
             $rows = [];
-            foreach ($narrations as $index => $narrId) {
-                $narration   = DB::table('narrations')->where('id', $narrId)->value('narration');
+            $rowCount = max(count($accounts), count($amounts), count($narrations));
+            for ($index = 0; $index < $rowCount; $index++) {
+                $narrId      = $narrations[$index] ?? null;
+                $narration   = $narrId ? DB::table('narrations')->where('id', $narrId)->value('narration') : null;
                 $ref         = $references[$index] ?? null;
                 $accountHead = DB::table('account_heads')->where('id', $accountHeads[$index] ?? null)->value('name');
                 $account     = DB::table('accounts')->where('id', $accounts[$index] ?? null)->first();
@@ -1116,14 +1118,19 @@ class VoucherController extends Controller
                 ];
             }
 
-            // 🧩 Party setup
+            // 🧩 Party setup (normalize scalar or JSON-encoded type/party_id)
+            $rawType = json_decode((string) $voucher->type, true);
+            $vType = strtolower(trim((string) (is_array($rawType) ? ($rawType[0] ?? '') : ($rawType ?: $voucher->type))));
+            $rawParty = json_decode((string) $voucher->party_id, true);
+            $vPartyId = is_array($rawParty) ? ($rawParty[0] ?? null) : ($rawParty ?: $voucher->party_id);
+
             $party = null;
             $previousBalance = 0.0;
             $balanceAfter = 0.0;
 
-            if (is_numeric($voucher->type)) {
-                $accountHead = DB::table('account_heads')->where('id', $voucher->type)->first();
-                $account     = DB::table('accounts')->where('id', $voucher->party_id)->first();
+            if (is_numeric($vType)) {
+                $accountHead = DB::table('account_heads')->where('id', $vType)->first();
+                $account     = DB::table('accounts')->where('id', $vPartyId)->first();
 
                 if ($account) {
                     $party = (object) [
@@ -1135,41 +1142,11 @@ class VoucherController extends Controller
                 }
                 $previousBalance = (float) ($account->opening_balance ?? 0);
                 $balanceAfter    = $previousBalance - (float) $voucher->total_amount;
-            } elseif ($voucher->type === 'vendor') {
-                $party = DB::table('vendors')->where('id', $voucher->party_id)->first();
-                $cleanPvid = preg_replace('/[^0-9]/', '', (string)$voucher->pvid);
-                $ledger = DB::table('vendor_ledgers')
-                    ->where('vendor_id', $voucher->party_id)
-                    ->where(function($q) use ($voucher, $cleanPvid) {
-                        $q->where('description', 'like', "%{$voucher->pvid}%");
-                        if ($cleanPvid) {
-                            $q->orWhere('description', 'like', "%PVID-{$cleanPvid}%")
-                              ->orWhere('description', 'like', "%PVID-0{$cleanPvid}%");
-                        }
-                    })
-                    ->orderByDesc('id')
-                    ->first();
-
-                if ($ledger) {
-                    $previousBalance = (float) $ledger->previous_balance;
-                    $balanceAfter    = (float) $ledger->closing_balance;
-                } else {
-                    $priorLedger = DB::table('vendor_ledgers')
-                        ->where('vendor_id', $voucher->party_id)
-                        ->where(function($q) use ($voucher, $cleanPvid) {
-                            $q->where('description', 'not like', "%{$voucher->pvid}%");
-                            if ($cleanPvid) {
-                                $q->where('description', 'not like', "%PVID-{$cleanPvid}%")
-                                  ->where('description', 'not like', "%PVID-0{$cleanPvid}%");
-                            }
-                        })
-                        ->where('created_at', '<=', $voucher->created_at)
-                        ->orderByDesc('id')
-                        ->first();
-                    $previousBalance = $priorLedger ? (float) $priorLedger->closing_balance : (float) ($party->opening_balance ?? 0.0);
-                    $balanceAfter    = $previousBalance - (float) $voucher->total_amount;
-                }
-            } elseif ($voucher->type === 'customer') {
+            } elseif ($vType === 'vendor') {
+                $party = DB::table('vendors')->where('id', $vPartyId)->first();
+                $balanceAfter = app(\App\Services\BalanceService::class)->getVendorBalance((int) $vPartyId);
+                $previousBalance = $balanceAfter + (float) $voucher->total_amount;
+            } elseif (in_array($vType, ['customer', 'walkin'])) {
                 $party = DB::table('customers')->where('id', $voucher->party_id)->first();
                 $cleanPvid = preg_replace('/[^0-9]/', '', (string)$voucher->pvid);
                 $ledger = DB::table('customer_ledgers')
