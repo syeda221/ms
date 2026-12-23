@@ -1135,6 +1135,34 @@
             }, 50);
         });
 
+        // Keyboard navigation: Enter moves to next column/row; Up/Down adjusts quantity
+        $('#salesTableBody').on('keydown', 'input, select', function(e) {
+            const $el = $(this);
+            if ($el.hasClass('carton-qty') && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                e.preventDefault();
+                const current = parseFloat($el.val()) || 0;
+                const next = e.key === 'ArrowUp' ? current + 1 : Math.max(0, current - 1);
+                $el.val(next).trigger('input');
+                return;
+            }
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const $row = $el.closest('tr');
+                const $focusables = $row.find('input:visible:not([readonly]), select:visible').filter(':enabled');
+                const idx = $focusables.index(this);
+                if (idx >= 0 && idx < $focusables.length - 1) {
+                    $focusables.eq(idx + 1).focus().select();
+                } else {
+                    const $nextRow = $row.next('tr');
+                    if ($nextRow.length) {
+                        $nextRow.find('input:visible:not([readonly]), select:visible').first().focus();
+                    } else if ($('#addRowBtn').length) {
+                        $('#addRowBtn').trigger('click');
+                    }
+                }
+            }
+        });
+
     // Pcs/Ctn column is always rendered — just set the value based on size mode
     function updatePcsCtnColumn($row, sizeMode) {
         const packQty = parseFloat($row.find('.pack-qty').val()) || 1;
