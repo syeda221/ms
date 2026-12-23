@@ -935,9 +935,11 @@ class VoucherController extends Controller
             /**
              * STEP 2: Legacy Table Destinations (Parties) - Update polymorphic ledger balances (Closing balances)
              */
-            if ($request->vendor_id && $request->amount) {
-                foreach ($request->vendor_id as $index => $partyId) {
-                    $type = $request->vendor_type[$index] ?? null;
+            $legacyVendorIds = \Illuminate\Support\Arr::wrap($request->vendor_id);
+            $legacyVendorTypes = \Illuminate\Support\Arr::wrap($request->vendor_type);
+            if (!empty($legacyVendorIds) && $request->amount) {
+                foreach ($legacyVendorIds as $index => $partyId) {
+                    $type = $legacyVendorTypes[$index] ?? ($legacyVendorTypes[0] ?? null);
                     $rowAmount = isset($request->amount[$index]) ? (float) $request->amount[$index] : 0;
 
                     if ($rowAmount <= 0) {
@@ -948,17 +950,20 @@ class VoucherController extends Controller
                         $ledger = VendorLedger::where('vendor_id', $partyId)->latest('id')->first();
                         $bal = $ledger ? (float) $ledger->closing_balance : (float) (\App\Models\Vendor::find($partyId)->opening_balance ?? 0);
                         $newBal = $bal - $rowAmount; // ✅ MINUS: payment reduces vendor balance
-                        VendorLedger::create([
+                        $vlData = [
                             'vendor_id'         => $partyId,
                             'admin_or_user_id'  => auth()->id() ?? 1,
                             'opening_balance'   => 0,
                             'previous_balance'  => $bal,
                             'closing_balance'   => $newBal,
-                            'description'       => 'Payment Voucher '.$pvid,
-                        ]);
+                        ];
+                        if (\Illuminate\Support\Facades\Schema::hasColumn('vendor_ledgers', 'description')) {
+                            $vlData['description'] = 'Payment Voucher '.$pvid;
+                        }
+                        VendorLedger::create($vlData);
 
                         $vend = \App\Models\Vendor::find($partyId);
-                        if ($vend) {
+                        if ($vend && \Illuminate\Support\Facades\Schema::hasColumn('vendors', 'previous_balance')) {
                             $vend->previous_balance = $newBal;
                             $vend->save();
                         }
