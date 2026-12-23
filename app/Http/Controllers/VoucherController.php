@@ -854,11 +854,13 @@ class VoucherController extends Controller
                 \Log::info('V2 Payment Integration Start. Header Account: '.$request->header_account_id);
 
                 $balanceService = app(\App\Services\BalanceService::class);
+                $vendorIds = \Illuminate\Support\Arr::wrap($request->vendor_id);
+                $vendorTypes = \Illuminate\Support\Arr::wrap($request->vendor_type);
                 $firstRow = null;
-                if ($request->vendor_id && count($request->vendor_id) > 0) {
+                if (!empty($vendorIds)) {
                     $firstRow = [
-                        'type' => $request->vendor_type[0] ?? null,
-                        'id'   => $request->vendor_id[0] ?? null,
+                        'type' => $vendorTypes[0] ?? null,
+                        'id'   => $vendorIds[0] ?? null,
                     ];
                 }
 
@@ -876,9 +878,9 @@ class VoucherController extends Controller
 
                 $v2Lines = [];
                 // 1. DEBIT SIDE (AP / AR / Accounts) - Table Destinations
-                if ($request->vendor_id && $request->amount) {
-                    foreach ($request->vendor_id as $idx => $partyId) {
-                        $type = $request->vendor_type[$idx] ?? null;
+                if (!empty($vendorIds) && $request->amount) {
+                    foreach ($vendorIds as $idx => $partyId) {
+                        $type = $vendorTypes[$idx] ?? ($vendorTypes[0] ?? null);
                         $amt = (float) ($request->amount[$idx] ?? 0);
                         if ($amt <= 0) {
                             continue;
