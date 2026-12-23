@@ -1121,6 +1121,7 @@ class VoucherController extends Controller
             // 🧩 Party setup (normalize scalar or JSON-encoded type/party_id)
             $rawType = json_decode((string) $voucher->type, true);
             $vType = strtolower(trim((string) (is_array($rawType) ? ($rawType[0] ?? '') : ($rawType ?: $voucher->type))));
+            $voucher->type = $vType;
             $rawParty = json_decode((string) $voucher->party_id, true);
             $vPartyId = is_array($rawParty) ? ($rawParty[0] ?? null) : ($rawParty ?: $voucher->party_id);
 
