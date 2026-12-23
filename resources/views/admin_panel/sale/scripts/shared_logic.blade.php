@@ -1126,6 +1126,13 @@
             setupRowQtyToggle($row, data.size_mode, data.unit_name);
 
             computeRow($row);
+
+            setTimeout(function() {
+                const $qtyInput = $row.find('.carton-qty:visible, input[name="qty[]"]:visible').first();
+                if ($qtyInput.length) {
+                    $qtyInput.focus().select();
+                }
+            }, 50);
         });
 
     // Pcs/Ctn column is always rendered — just set the value based on size mode
