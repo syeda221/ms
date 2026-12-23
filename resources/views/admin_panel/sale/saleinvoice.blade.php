@@ -1654,21 +1654,13 @@
             @endif
 
 
-            @if (auth()->check())
-
-                <div class="meta-row">
-
-                    <span class="meta-label">
-                        Salesperson:
-                    </span>
-
-                    <span class="meta-value">
-                        {{ auth()->user()->name }}
-                    </span>
-
-                </div>
-
-            @endif
+            @php
+                $custContact = optional($sale->customer_relation)->mobile ?? ($sale->tel ?? null);
+            @endphp
+            <div class="meta-row">
+                <span class="meta-label">Contact:</span>
+                <span class="meta-value">{{ $custContact ?: '-' }}</span>
+            </div>
 
 
             @if($sale->reference)
