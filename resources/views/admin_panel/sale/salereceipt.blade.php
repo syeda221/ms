@@ -551,12 +551,9 @@
         <!-- Ledger -->
         @php
             $actualChange = max(0, (float) ($sale->change ?? 0));
+            // Only show payment received at invoice time (cash/card), not later Receipt Voucher allocations
             $receivedAmt = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
-            $paidAmt = (float) ($sale->paid_amount ?? 0);
-            if ($receivedAmt <= 0 && $paidAmt > 0) {
-                $receivedAmt = $paidAmt + $actualChange;
-            }
-            $netPaid = $receivedAmt > 0 ? max(0, $receivedAmt - $actualChange) : $paidAmt;
+            $netPaid = max(0, $receivedAmt - $actualChange);
             $finalBalance = $previousBalance + $finalPayable - $netPaid;
         @endphp
         <div class="balance-section">

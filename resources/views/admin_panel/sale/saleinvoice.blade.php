@@ -1375,13 +1375,11 @@
                             $finalPayable = $netBill - $exchangeReturnedAmount;
                             $paidAmt = (float)($sale->paid_amount ?? 0);
                             $changeAmt = max(0, (float)($sale->change ?? 0));
-                            // Actual cash/card received from customer
+                            // Only show payment actually received at invoice time (cash/card),
+                            // NOT later separate Receipt Voucher allocations stored in paid_amount.
                             $receivedAmt = (float)($sale->cash ?? 0) + (float)($sale->card ?? 0);
-                            if ($receivedAmt <= 0 && $paidAmt > 0) {
-                                $receivedAmt = $paidAmt + $changeAmt;
-                            }
-                            $netApplied = $receivedAmt > 0 ? max(0, $receivedAmt - $changeAmt) : $paidAmt;
-                            $dueAmt = (float)($sale->due_amount ?? max(0, $finalPayable - $paidAmt));
+                            $netApplied = max(0, $receivedAmt - $changeAmt);
+                            $dueAmt = max(0, $finalPayable - $netApplied);
                             $prevBal = (float)($previousBalance ?? 0);
                             $closingBalance = $prevBal + $finalPayable - $netApplied;
                         @endphp
@@ -2210,11 +2208,9 @@
 
             @php
                 $thermalChange = max(0, (float) ($sale->change ?? 0));
+                // Only show payment received at invoice time (cash/card), not later Receipt Voucher allocations
                 $thermalReceived = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
-                if ($thermalReceived <= 0 && (float) ($sale->paid_amount ?? 0) > 0) {
-                    $thermalReceived = (float) $sale->paid_amount + $thermalChange;
-                }
-                $thermalNetApplied = $thermalReceived > 0 ? max(0, $thermalReceived - $thermalChange) : (float) ($sale->paid_amount ?? 0);
+                $thermalNetApplied = max(0, $thermalReceived - $thermalChange);
                 $thermalTotalDue = ($previousBalance ?? 0) + $finalPayable - $thermalNetApplied;
             @endphp
             <div class="tot-row" style="margin-top: 4px; border-top: 1px dashed #000; padding-top: 3px;">
